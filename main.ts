@@ -1,4 +1,11 @@
-import { App, Plugin, PluginSettingTab, Setting, TFile } from "obsidian";
+import {
+	App,
+	Plugin,
+	PluginSettingTab,
+	Setting,
+	TFile,
+	TFolder,
+} from "obsidian";
 import { diff, IChange } from "json-diff-ts";
 
 // Remember to rename these classes and interfaces!
@@ -136,8 +143,6 @@ export default class Baseflow extends Plugin {
 	}
 
 	async handleCanvasChange(file: TFile) {
-		const start = performance.now();
-
 		const content = await this.app.vault.cachedRead(file);
 		const json = JSON.parse(content);
 
@@ -149,8 +154,6 @@ export default class Baseflow extends Plugin {
 		for (const change of changeSet) {
 			this.handleBaseflowChange(change, cachedCanvas);
 		}
-
-		console.log(performance.now() - start);
 
 		this.canvasCache.set(file.path, baseflowCanvas);
 	}
@@ -229,9 +232,53 @@ export default class Baseflow extends Plugin {
 				return;
 			}
 
-			// For each item in the baseflow array, log
+			// For each item in the baseflow array,
 			for (const item of properties.baseflow) {
-				console.log(item);
+				// Remove double square brackets by slicing two characters from the start and end
+				const name = item.slice(2, -2);
+
+				let filePath = name;
+
+				// If the name is a path, get the file in the base folder
+				if (!name.includes("/")) {
+					filePath = this.getFileInBaseFolderByName(name)?.path;
+				}
+
+				if (!filePath) {
+					console.log("not found");
+					continue;
+				}
+
+				console.log(filePath);
+
+				const targetPaths = this.sourcePathToTargetPaths.get(filePath);
+				if (!targetPaths) {
+					continue;
+				}
+
+				for (const targetPath of targetPaths) {
+					const targetAbstractFile =
+						this.app.vault.getAbstractFileByPath(targetPath);
+
+					if (!targetAbstractFile) {
+						continue;
+					}
+
+					if (!(targetAbstractFile instanceof TFile)) {
+						continue;
+					}
+
+					const targetFile = targetAbstractFile as TFile;
+
+					const name = targetFile.basename;
+
+					// Check the value of the yaml key with the name
+					const value = properties[name];
+
+					if (typeof value === "boolean" && value) {
+						console.log("MOVED", name, value);
+					}
+				}
 			}
 		};
 
@@ -239,6 +286,16 @@ export default class Baseflow extends Plugin {
 	}
 
 	async handleBaseChange(file: TFile) {}
+
+	getFileInBaseFolderByName(name: string): TFile | null {
+		const baseFolder = this.app.vault.getAbstractFileByPath(
+			`${this.settings.basePath}`
+		) as TFolder;
+
+		return baseFolder.children.find(
+			(child) => child.name === name
+		) as TFile;
+	}
 
 	async loadSettings() {
 		this.settings = Object.assign(
