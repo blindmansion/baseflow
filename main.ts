@@ -1,4 +1,5 @@
 import { App, Plugin, PluginSettingTab, Setting, TFile } from "obsidian";
+import { diff, IChange } from "json-diff-ts";
 
 // Remember to rename these classes and interfaces!
 
@@ -10,15 +11,36 @@ const DEFAULT_SETTINGS: BaseflowSettings = {
 	basePath: "Baseflow",
 };
 
-interface FlowEdge {
-	fromPath: string;
-	toPath: string;
+type BaseflowEdge = {
+	sourcePath: string;
+	targetPath: string;
+};
+
+type BaseflowCanvas = Record<string, BaseflowEdge>;
+
+interface ObsidianCanvasNode {
+	id: string;
+	type: string;
+	file?: string;
+}
+
+interface ObsidianCanvasEdge {
+	id: string;
+	fromNode: string;
+	toNode: string;
+	fromEnd: "arrow" | "none" | undefined;
+	toEnd: "arrow" | "none" | undefined;
+}
+
+interface ObsidianCanvas {
+	nodes: ObsidianCanvasNode[];
+	edges: ObsidianCanvasEdge[];
 }
 
 export default class Baseflow extends Plugin {
 	settings: BaseflowSettings;
-	edgeIdToFlowEdge: Map<string, FlowEdge> = new Map();
 	sourcePathToTargetPaths: Map<string, Set<string>> = new Map();
+	canvasCache: Map<string, BaseflowCanvas> = new Map();
 
 	async onload() {
 		await this.loadSettings();
@@ -61,85 +83,137 @@ export default class Baseflow extends Plugin {
 
 	onunload() {}
 
+	obsidianCanvasToBaseflowCanvas(
+		obsidianCanvas: ObsidianCanvas
+	): BaseflowCanvas {
+		const baseflowCanvas: BaseflowCanvas = {};
+		const baseflowNodes: Record<string, string> = {};
+
+		for (const node of obsidianCanvas.nodes) {
+			// If it doesn't have a file key, skip
+			if (!node.file) {
+				continue;
+			}
+
+			baseflowNodes[node.id] = node.file;
+		}
+
+		const sourceTargetIds: Set<string> = new Set();
+
+		for (const edge of obsidianCanvas.edges) {
+			// If its fromNode id isn't in the nodes map, skip
+			const sourcePath = baseflowNodes[edge.fromNode];
+			if (!sourcePath) {
+				continue;
+			}
+
+			// If its toNode id isn't in the nodes map, skip
+			const targetPath = baseflowNodes[edge.toNode];
+			if (!targetPath) {
+				continue;
+			}
+
+			// If it's not a directed edge, skip
+			if (!edgeIsDirected(edge)) {
+				continue;
+			}
+
+			// If there's already an edge with the same source and target, skip
+			const sourceTargetId = `${sourcePath}-${targetPath}`;
+			if (sourceTargetIds.has(sourceTargetId)) {
+				continue;
+			}
+
+			sourceTargetIds.add(sourceTargetId);
+
+			baseflowCanvas[edge.id] = {
+				sourcePath,
+				targetPath,
+			};
+		}
+
+		return baseflowCanvas;
+	}
+
 	async handleCanvasChange(file: TFile) {
 		const start = performance.now();
 
 		const content = await this.app.vault.cachedRead(file);
 		const json = JSON.parse(content);
 
-		const nodes = json.nodes;
-		const baseflowNodes = nodes.filter(
-			(node: { type: string; file: string }) =>
-				node.type === "file" &&
-				node.file.startsWith(this.settings.basePath) &&
-				node.file.endsWith(".base")
-		);
+		const baseflowCanvas = this.obsidianCanvasToBaseflowCanvas(json);
 
-		const baseflowNodeMap = new Map();
-		for (const node of baseflowNodes) {
-			baseflowNodeMap.set(node.id, node);
-		}
+		const cachedCanvas = this.canvasCache.get(file.path) ?? {};
+		const changeSet = diff(cachedCanvas, baseflowCanvas);
 
-		for (const edge of json.edges) {
-			if (!edgeIsDirected(edge)) {
-				this.checkRemoveFlowEdge(edge.id);
-				continue;
-			}
-
-			const sourceNode = baseflowNodeMap.get(edge.fromNode);
-			if (!sourceNode) {
-				this.checkRemoveFlowEdge(edge.id);
-				continue;
-			}
-
-			const targetNode = baseflowNodeMap.get(edge.toNode);
-			if (!targetNode) {
-				this.checkRemoveFlowEdge(edge.id);
-				continue;
-			}
-
-			this.addFlowEdge(edge.id, {
-				fromPath: sourceNode.file,
-				toPath: targetNode.file,
-			});
+		for (const change of changeSet) {
+			this.handleBaseflowChange(change, cachedCanvas);
 		}
 
 		console.log(performance.now() - start);
-		console.log(this.edgeIdToFlowEdge);
+
+		this.canvasCache.set(file.path, baseflowCanvas);
+	}
+
+	handleBaseflowChange(change: IChange, cachedBaseflow: BaseflowCanvas) {
+		switch (change.type) {
+			case "ADD": {
+				const edge = change.value as BaseflowEdge;
+				this.addBaseflowEdge(edge);
+				break;
+			}
+			case "REMOVE": {
+				const edge = change.value as BaseflowEdge;
+				this.removeBaseflowEdge(edge);
+				break;
+			}
+			case "UPDATE": {
+				const edgeId = change.key;
+				const oldEdge = cachedBaseflow[edgeId];
+
+				if (!oldEdge) {
+					throw new Error(
+						`Edge ${edgeId} not found in cached baseflow`
+					);
+				}
+
+				this.removeBaseflowEdge(oldEdge);
+
+				const updatedEdge = { ...oldEdge };
+				for (const update of change.changes || []) {
+					updatedEdge[update.key as keyof BaseflowEdge] =
+						update.value;
+				}
+				this.addBaseflowEdge(updatedEdge);
+				break;
+			}
+		}
+
+		// Log out new source path to target paths
 		console.log(this.sourcePathToTargetPaths);
 	}
 
-	checkRemoveFlowEdge(edgeId: string) {
-		const edge = this.edgeIdToFlowEdge.get(edgeId);
-		if (!edge) {
-			return;
-		}
-
-		const targetPaths = this.sourcePathToTargetPaths.get(edge.fromPath);
-		if (!targetPaths) {
-			this.edgeIdToFlowEdge.delete(edgeId);
-			return;
-		}
-
-		targetPaths.delete(edge.toPath);
-		if (targetPaths.size === 0) {
-			this.sourcePathToTargetPaths.delete(edge.fromPath);
-		}
-
-		this.edgeIdToFlowEdge.delete(edgeId);
-	}
-
-	addFlowEdge(edgeId: string, edge: FlowEdge) {
-		this.edgeIdToFlowEdge.set(edgeId, edge);
-
-		const targetPaths = this.sourcePathToTargetPaths.get(edge.fromPath);
+	addBaseflowEdge(edge: BaseflowEdge) {
+		const targetPaths = this.sourcePathToTargetPaths.get(edge.sourcePath);
 		if (!targetPaths) {
 			this.sourcePathToTargetPaths.set(
-				edge.fromPath,
-				new Set([edge.toPath])
+				edge.sourcePath,
+				new Set([edge.targetPath])
 			);
 		} else {
-			targetPaths.add(edge.toPath);
+			targetPaths.add(edge.targetPath);
+		}
+	}
+
+	removeBaseflowEdge(edge: BaseflowEdge) {
+		const targetPaths = this.sourcePathToTargetPaths.get(edge.sourcePath);
+		if (!targetPaths) {
+			return;
+		}
+
+		targetPaths.delete(edge.targetPath);
+		if (targetPaths.size === 0) {
+			this.sourcePathToTargetPaths.delete(edge.sourcePath);
 		}
 	}
 
@@ -179,12 +253,7 @@ export default class Baseflow extends Plugin {
 	}
 }
 
-interface Edge {
-	fromEnd: "arrow" | "none" | undefined;
-	toEnd: "arrow" | "none" | undefined;
-}
-
-function edgeIsDirected(edge: Edge) {
+function edgeIsDirected(edge: ObsidianCanvasEdge) {
 	return (
 		(edge.fromEnd === "none" || edge.fromEnd === undefined) &&
 		(edge.toEnd === "arrow" || edge.toEnd === undefined)
