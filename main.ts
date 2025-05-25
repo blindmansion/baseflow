@@ -1,8 +1,9 @@
-import { Plugin, TFile } from "obsidian";
+import { Plugin, TFile, parseYaml, stringifyYaml } from "obsidian";
+import { createProcessFrontmatterFn } from "src/createProcessFrontmatterFn";
 import { handleCanvasUpdate } from "src/handleCanvasUpdate";
 import { BaseflowSettings, Baseflow, DEFAULT_SETTINGS } from "src/models";
-import { createProcessFrontmatterFn } from "src/createProcessFrontmatterFn";
 import { rebuildVaultFlow } from "src/rebuildVaultFlow";
+import { uniquePush } from "src/util";
 
 export default class BaseflowPlugin extends Plugin {
 	settings: BaseflowSettings;
@@ -36,6 +37,7 @@ export default class BaseflowPlugin extends Plugin {
 				);
 				if (hasChanges) {
 					const changes = rebuildVaultFlow(this);
+					await this.writeTemplateFile();
 					console.log("changes", JSON.stringify(changes, null, 2));
 					console.log(
 						"new vaultFlow",
@@ -104,7 +106,7 @@ export default class BaseflowPlugin extends Plugin {
 		console.log("changes", JSON.stringify(changes, null, 2));
 
 		for (const base of baseFiles) {
-			this.handleBaseUpdate(base);
+			await this.handleBaseUpdate(base);
 		}
 
 		for (const note of noteFiles) {
@@ -112,6 +114,44 @@ export default class BaseflowPlugin extends Plugin {
 		}
 
 		this.loaded = true;
+
+		await this.writeTemplateFile();
+	}
+
+	async writeTemplateFile() {
+		const file = this.app.vault.getFileByPath("Baseflow Template.md");
+		if (!file) {
+			await this.app.vault.create(
+				"Baseflow Template.md",
+				this.getTemplateFileContent()
+			);
+		} else {
+			await this.app.vault.modify(file, this.getTemplateFileContent());
+		}
+	}
+
+	getTemplateFileContent(): string {
+		let content = "---\n";
+
+		for (const [key, value] of Object.entries(this.vaultFlow)) {
+			const name = key.split("/").pop()?.split(".")[0];
+			if (!name) continue;
+			const childNames = value.childPaths.map(
+				(path) => path.split("/").pop()?.split(".")[0]
+			);
+			if (childNames.length === 0) continue;
+			if (childNames.length === 1) {
+				content += `${stringifyYaml({
+					[name]: false,
+				})}\n`;
+			} else {
+				content += `${stringifyYaml({
+					[name]: childNames,
+				})}\n`;
+			}
+		}
+		content += "---\n";
+		return content;
 	}
 
 	handleNoteUpdate(file: TFile) {
@@ -119,8 +159,34 @@ export default class BaseflowPlugin extends Plugin {
 		this.app.fileManager.processFrontMatter(file, processFn);
 	}
 
-	handleBaseUpdate(file: TFile) {
-		console.log("base create update");
+	async handleBaseUpdate(file: TFile) {
+		await this.ensureBaseFilter(file);
+	}
+
+	async ensureBaseFilter(file: TFile) {
+		const content = await this.app.vault.read(file);
+		const data = parseYaml(content);
+		console.log("before", JSON.stringify(data, null, 2));
+
+		const baseFilter = `contains(property.baseflow, "[[${file.name}]]")`;
+
+		const filters = data.filters;
+
+		if (!filters) {
+			data.filters = {
+				and: [baseFilter],
+			};
+		} else {
+			if (!filters.and) {
+				filters.and = [baseFilter];
+			} else {
+				uniquePush(filters.and, baseFilter);
+			}
+		}
+
+		console.log("after", JSON.stringify(data, null, 2));
+
+		await this.app.vault.modify(file, stringifyYaml(data));
 	}
 
 	onunload() {}
