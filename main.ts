@@ -1,8 +1,6 @@
 import { getLinkpath, Plugin, TFile } from "obsidian";
 import { diff } from "json-diff-ts";
 
-// Remember to rename these classes and interfaces!
-
 interface BaseflowSettings {
 	basePath: string;
 }
@@ -43,12 +41,14 @@ export default class BaseflowPlugin extends Plugin {
 				if (!(file instanceof TFile)) return;
 				if (file.extension !== "canvas") return;
 				const start = performance.now();
-				await this.handleCanvasCreateUpdate(file);
-				this.rebuildVaultFlow();
-				console.log(
-					"new vaultFlow",
-					JSON.stringify(this.vaultFlow, null, 2)
-				);
+				const hasChanges = await this.handleCanvasCreateUpdate(file);
+				if (hasChanges) {
+					this.rebuildVaultFlow();
+					console.log(
+						"new vaultFlow",
+						JSON.stringify(this.vaultFlow, null, 2)
+					);
+				}
 				const end = performance.now();
 				console.log(`Time taken: ${end - start} milliseconds`);
 			})
@@ -119,7 +119,7 @@ export default class BaseflowPlugin extends Plugin {
 		console.log("base create update");
 	}
 
-	async handleCanvasCreateUpdate(file: TFile) {
+	async handleCanvasCreateUpdate(file: TFile): Promise<boolean> {
 		const content = await this.app.vault.cachedRead(file);
 		const json = JSON.parse(content);
 
@@ -146,67 +146,89 @@ export default class BaseflowPlugin extends Plugin {
 			});
 		}
 
+		let newCanvasFlow: Baseflow | undefined = undefined;
+
 		if (baseCanvasNodes.size === 0) {
-			delete this.canvasFlows[file.path];
-			return;
-		}
+			newCanvasFlow = undefined;
+		} else {
+			let edgeExists = false;
 
-		let edgeExists = false;
+			for (const edge of json.edges) {
+				const sourceId = edge.fromNode;
+				const targetId = edge.toNode;
 
-		for (const edge of json.edges) {
-			const sourceId = edge.fromNode;
-			const targetId = edge.toNode;
+				const sourceNode = baseCanvasNodes.get(sourceId);
 
-			const sourceNode = baseCanvasNodes.get(sourceId);
+				if (!sourceNode) continue;
 
-			if (!sourceNode) continue;
+				const targetNode = baseCanvasNodes.get(targetId);
 
-			const targetNode = baseCanvasNodes.get(targetId);
+				if (!targetNode) continue;
 
-			if (!targetNode) continue;
+				if (sourceNode.path === targetNode.path) continue;
 
-			if (sourceNode.path === targetNode.path) continue;
-
-			uniquePush(sourceNode.childPaths, targetNode.path);
-			targetNode.hasParent = true;
-			edgeExists = true;
-		}
-
-		if (!edgeExists) {
-			delete this.canvasFlows[file.path];
-			return;
-		}
-
-		const canvasFlow: Baseflow = {};
-
-		for (const node of baseCanvasNodes.values()) {
-			if (!node.hasParent && node.childPaths.length === 0) {
-				continue;
+				uniquePush(sourceNode.childPaths, targetNode.path);
+				targetNode.hasParent = true;
+				edgeExists = true;
 			}
 
-			const existingNode = canvasFlow[node.path];
-
-			if (existingNode) {
-				existingNode.hasParent =
-					node.hasParent || existingNode.hasParent;
-
-				for (const childPath of node.childPaths) {
-					uniquePush(existingNode.childPaths, childPath);
-				}
+			if (!edgeExists) {
+				newCanvasFlow = undefined;
 			} else {
-				canvasFlow[node.path] = {
-					hasParent: node.hasParent,
-					childPaths: node.childPaths,
-				};
+				const canvasFlow: Baseflow = {};
+
+				for (const node of baseCanvasNodes.values()) {
+					if (!node.hasParent && node.childPaths.length === 0) {
+						continue;
+					}
+
+					const existingNode = canvasFlow[node.path];
+
+					if (existingNode) {
+						existingNode.hasParent =
+							node.hasParent || existingNode.hasParent;
+
+						for (const childPath of node.childPaths) {
+							uniquePush(existingNode.childPaths, childPath);
+						}
+					} else {
+						canvasFlow[node.path] = {
+							hasParent: node.hasParent,
+							childPaths: [...node.childPaths],
+						};
+					}
+				}
+
+				if (Object.keys(canvasFlow).length === 0) {
+					newCanvasFlow = undefined;
+				} else {
+					newCanvasFlow = canvasFlow;
+				}
 			}
 		}
 
-		if (Object.keys(canvasFlow).length === 0) {
-			delete this.canvasFlows[file.path];
-			return;
+		// Compare with current state to detect changes
+		const currentCanvasFlow = this.canvasFlows[file.path];
+
+		const embeddedObjKeys = new Map();
+		embeddedObjKeys.set(/\.childPaths$/, "$value");
+
+		const changes = diff(currentCanvasFlow || {}, newCanvasFlow || {}, {
+			embeddedObjKeys,
+		});
+
+		if (changes.length === 0) {
+			return false; // No changes detected
 		}
 
-		this.canvasFlows[file.path] = canvasFlow;
+		// Apply the changes
+		if (newCanvasFlow === undefined) {
+			delete this.canvasFlows[file.path];
+		} else {
+			this.canvasFlows[file.path] = newCanvasFlow;
+		}
+
+		return true; // Changes detected
 	}
 
 	rebuildVaultFlow() {
@@ -227,7 +249,7 @@ export default class BaseflowPlugin extends Plugin {
 				} else {
 					this.vaultFlow[path] = {
 						hasParent: node.hasParent,
-						childPaths: node.childPaths,
+						childPaths: [...node.childPaths],
 					};
 				}
 			}
