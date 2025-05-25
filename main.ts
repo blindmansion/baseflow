@@ -44,8 +44,31 @@ export default class BaseflowPlugin extends Plugin {
 				if (file.extension !== "canvas") return;
 				const start = performance.now();
 				await this.handleCanvasCreateUpdate(file);
+				this.rebuildVaultFlow();
+				console.log(
+					"new vaultFlow",
+					JSON.stringify(this.vaultFlow, null, 2)
+				);
 				const end = performance.now();
 				console.log(`Time taken: ${end - start} milliseconds`);
+			})
+		);
+
+		this.registerEvent(
+			this.app.vault.on("rename", (file, oldPath) => {
+				if (!(file instanceof TFile)) return;
+				if (file.extension !== "canvas") return;
+
+				const oldCanvas = this.canvasFlows[oldPath];
+				if (oldCanvas) {
+					this.canvasFlows[file.path] = oldCanvas;
+					delete this.canvasFlows[oldPath];
+				}
+
+				console.log(
+					"canvasFlows",
+					JSON.stringify(this.canvasFlows, null, 2)
+				);
 			})
 		);
 	}
@@ -71,7 +94,7 @@ export default class BaseflowPlugin extends Plugin {
 		}
 
 		for (const canvas of canvasFiles) {
-			await this.handleCanvasCreateUpdate(canvas, false);
+			await this.handleCanvasCreateUpdate(canvas);
 		}
 
 		this.rebuildVaultFlow();
@@ -96,7 +119,7 @@ export default class BaseflowPlugin extends Plugin {
 		console.log("base create update");
 	}
 
-	async handleCanvasCreateUpdate(file: TFile, rebuildVaultFlow = true) {
+	async handleCanvasCreateUpdate(file: TFile) {
 		const content = await this.app.vault.cachedRead(file);
 		const json = JSON.parse(content);
 
@@ -183,19 +206,7 @@ export default class BaseflowPlugin extends Plugin {
 			return;
 		}
 
-		// Map version
-		// this.canvasFlows.set(file.path, canvasFlow);
-
-		// Object version
 		this.canvasFlows[file.path] = canvasFlow;
-
-		if (rebuildVaultFlow) {
-			this.rebuildVaultFlow();
-			console.log(
-				"rebuilt vault flow",
-				JSON.stringify(this.vaultFlow, null, 2)
-			);
-		}
 	}
 
 	rebuildVaultFlow() {
