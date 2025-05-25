@@ -1,4 +1,5 @@
 import { getLinkpath, Plugin, TFile } from "obsidian";
+import { diff } from "json-diff-ts";
 
 // Remember to rename these classes and interfaces!
 
@@ -12,16 +13,16 @@ const DEFAULT_SETTINGS: BaseflowSettings = {
 
 type BaseflowNodeData = {
 	hasParent: boolean;
-	childrenPaths: Set<string>;
+	childPaths: string[];
 };
 
-type Baseflow = Map<string, BaseflowNodeData>;
+type Baseflow = Record<string, BaseflowNodeData>;
 
 export default class BaseflowPlugin extends Plugin {
 	settings: BaseflowSettings;
 	loaded = false;
-	canvasFlows: Map<string, Baseflow> = new Map();
-	vaultFlow: Baseflow = new Map();
+	canvasFlows: Record<string, Baseflow> = {};
+	vaultFlow: Baseflow = {};
 
 	async onload() {
 		await this.loadSettings();
@@ -75,9 +76,6 @@ export default class BaseflowPlugin extends Plugin {
 
 		this.rebuildVaultFlow();
 
-		console.log(this.canvasFlows);
-		console.log(this.vaultFlow);
-
 		for (const base of baseFiles) {
 			this.handleBaseCreateUpdate(base);
 		}
@@ -107,7 +105,7 @@ export default class BaseflowPlugin extends Plugin {
 			{
 				path: string;
 				hasParent: boolean;
-				childrenPaths: Set<string>;
+				childPaths: string[];
 			}
 		>();
 
@@ -121,12 +119,12 @@ export default class BaseflowPlugin extends Plugin {
 			baseCanvasNodes.set(node.id, {
 				path: filepath,
 				hasParent: false,
-				childrenPaths: new Set(),
+				childPaths: [],
 			});
 		}
 
 		if (baseCanvasNodes.size === 0) {
-			this.canvasFlows.delete(file.path);
+			delete this.canvasFlows[file.path];
 			return;
 		}
 
@@ -146,76 +144,92 @@ export default class BaseflowPlugin extends Plugin {
 
 			if (sourceNode.path === targetNode.path) continue;
 
-			sourceNode.childrenPaths.add(targetNode.path);
+			uniquePush(sourceNode.childPaths, targetNode.path);
 			targetNode.hasParent = true;
 			edgeExists = true;
 		}
 
 		if (!edgeExists) {
-			this.canvasFlows.delete(file.path);
+			delete this.canvasFlows[file.path];
 			return;
 		}
 
-		const canvasFlow = new Map<string, BaseflowNodeData>();
+		const canvasFlow: Baseflow = {};
 
 		for (const node of baseCanvasNodes.values()) {
-			if (!node.hasParent && node.childrenPaths.size === 0) {
+			if (!node.hasParent && node.childPaths.length === 0) {
 				continue;
 			}
 
-			const existingNode = canvasFlow.get(node.path);
+			const existingNode = canvasFlow[node.path];
 
 			if (existingNode) {
 				existingNode.hasParent =
 					node.hasParent || existingNode.hasParent;
 
-				for (const childPath of node.childrenPaths) {
-					existingNode.childrenPaths.add(childPath);
+				for (const childPath of node.childPaths) {
+					uniquePush(existingNode.childPaths, childPath);
 				}
 			} else {
-				canvasFlow.set(node.path, {
+				canvasFlow[node.path] = {
 					hasParent: node.hasParent,
-					childrenPaths: node.childrenPaths,
-				});
+					childPaths: node.childPaths,
+				};
 			}
 		}
 
-		if (canvasFlow.size === 0) {
-			this.canvasFlows.delete(file.path);
-			console.log(this.canvasFlows);
+		if (Object.keys(canvasFlow).length === 0) {
+			delete this.canvasFlows[file.path];
 			return;
 		}
 
-		this.canvasFlows.set(file.path, canvasFlow);
+		// Map version
+		// this.canvasFlows.set(file.path, canvasFlow);
+
+		// Object version
+		this.canvasFlows[file.path] = canvasFlow;
 
 		if (rebuildVaultFlow) {
 			this.rebuildVaultFlow();
-			console.log("rebuilt vault flow", this.vaultFlow);
+			console.log(
+				"rebuilt vault flow",
+				JSON.stringify(this.vaultFlow, null, 2)
+			);
 		}
 	}
 
 	rebuildVaultFlow() {
-		this.vaultFlow = new Map();
+		const previousVaultFlow = this.vaultFlow;
+		this.vaultFlow = {};
 
-		for (const canvasFlow of this.canvasFlows.values()) {
-			for (const [path, node] of canvasFlow.entries()) {
-				const existingNode = this.vaultFlow.get(path);
+		for (const canvasFlow of Object.values(this.canvasFlows)) {
+			for (const [path, node] of Object.entries(canvasFlow)) {
+				const existingNode = this.vaultFlow[path];
 
 				if (existingNode) {
 					existingNode.hasParent =
 						node.hasParent || existingNode.hasParent;
 
-					for (const childPath of node.childrenPaths) {
-						existingNode.childrenPaths.add(childPath);
+					for (const childPath of node.childPaths) {
+						uniquePush(existingNode.childPaths, childPath);
 					}
 				} else {
-					this.vaultFlow.set(path, {
+					this.vaultFlow[path] = {
 						hasParent: node.hasParent,
-						childrenPaths: node.childrenPaths,
-					});
+						childPaths: node.childPaths,
+					};
 				}
 			}
 		}
+
+		const embeddedObjKeys = new Map();
+		embeddedObjKeys.set(/\.childPaths$/, "$value");
+
+		const changes = diff(previousVaultFlow, this.vaultFlow, {
+			embeddedObjKeys,
+		});
+
+		console.log("changes", JSON.stringify(changes, null, 2));
 	}
 
 	createProcessFrontmatterFn(file: TFile): (frontmatter: any) => void {
@@ -272,4 +286,9 @@ export default class BaseflowPlugin extends Plugin {
 	async saveSettings() {
 		await this.saveData(this.settings);
 	}
+}
+
+function uniquePush<T>(array: T[], item: T) {
+	if (array.includes(item)) return;
+	array.push(item);
 }
