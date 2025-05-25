@@ -1,17 +1,14 @@
-import { diff } from "json-diff-ts";
+import { diff, IChange } from "json-diff-ts";
+import BaseflowPlugin from "main";
 import { uniquePush } from "./util";
-import { Baseflow } from "./models";
 
-export function rebuildVaultFlow(
-	vaultFlow: Baseflow,
-	canvasFlows: Record<string, Baseflow>
-) {
-	const previousVaultFlow = vaultFlow;
-	vaultFlow = {};
+export function rebuildVaultFlow(plugin: BaseflowPlugin): IChange[] {
+	const previousVaultFlow = plugin.vaultFlow;
+	plugin.vaultFlow = {};
 
-	for (const canvasFlow of Object.values(canvasFlows)) {
+	for (const canvasFlow of Object.values(plugin.canvasFlows)) {
 		for (const [path, node] of Object.entries(canvasFlow)) {
-			const existingNode = vaultFlow[path];
+			const existingNode = plugin.vaultFlow[path];
 
 			if (existingNode) {
 				existingNode.hasParent =
@@ -21,7 +18,7 @@ export function rebuildVaultFlow(
 					uniquePush(existingNode.childPaths, childPath);
 				}
 			} else {
-				vaultFlow[path] = {
+				plugin.vaultFlow[path] = {
 					hasParent: node.hasParent,
 					childPaths: [...node.childPaths],
 				};
@@ -32,9 +29,9 @@ export function rebuildVaultFlow(
 	const embeddedObjKeys = new Map();
 	embeddedObjKeys.set(/\.childPaths$/, "$value");
 
-	const changes = diff(previousVaultFlow, vaultFlow, {
+	const changes = diff(previousVaultFlow, plugin.vaultFlow, {
 		embeddedObjKeys,
 	});
 
-	console.log("changes", JSON.stringify(changes, null, 2));
+	return changes;
 }

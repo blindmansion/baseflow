@@ -8,9 +8,6 @@ export async function handleCanvasUpdate(
 	file: TFile,
 	canvasFlows: Record<string, Baseflow>
 ): Promise<boolean> {
-	const content = await app.vault.cachedRead(file);
-	const json = JSON.parse(content);
-
 	const baseCanvasNodes = new Map<
 		string,
 		{
@@ -20,18 +17,28 @@ export async function handleCanvasUpdate(
 		}
 	>();
 
-	for (const node of json.nodes) {
-		if (node.type !== "file") continue;
+	const content = await app.vault.cachedRead(file);
 
-		const filepath = node.file as string;
+	let json: any = {};
 
-		if (!filepath.endsWith(".base")) continue;
+	if (content !== "") {
+		json = JSON.parse(content);
+	}
 
-		baseCanvasNodes.set(node.id, {
-			path: filepath,
-			hasParent: false,
-			childPaths: [],
-		});
+	if (json.nodes) {
+		for (const node of json.nodes) {
+			if (node.type !== "file") continue;
+
+			const filepath = node.file as string;
+
+			if (!filepath.endsWith(".base")) continue;
+
+			baseCanvasNodes.set(node.id, {
+				path: filepath,
+				hasParent: false,
+				childPaths: [],
+			});
+		}
 	}
 
 	let newCanvasFlow: Baseflow | undefined = undefined;

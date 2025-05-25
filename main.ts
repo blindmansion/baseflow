@@ -1,9 +1,8 @@
 import { Plugin, TFile } from "obsidian";
-import { diff } from "json-diff-ts";
 import { handleCanvasUpdate } from "src/handleCanvasUpdate";
-import { uniquePush } from "src/util";
 import { BaseflowSettings, Baseflow, DEFAULT_SETTINGS } from "src/models";
 import { createProcessFrontmatterFn } from "src/createProcessFrontmatterFn";
+import { rebuildVaultFlow } from "src/rebuildVaultFlow";
 
 export default class BaseflowPlugin extends Plugin {
 	settings: BaseflowSettings;
@@ -36,7 +35,8 @@ export default class BaseflowPlugin extends Plugin {
 					this.canvasFlows
 				);
 				if (hasChanges) {
-					this.rebuildVaultFlow();
+					const changes = rebuildVaultFlow(this);
+					console.log("changes", JSON.stringify(changes, null, 2));
 					console.log(
 						"new vaultFlow",
 						JSON.stringify(this.vaultFlow, null, 2)
@@ -44,6 +44,16 @@ export default class BaseflowPlugin extends Plugin {
 				}
 				const end = performance.now();
 				console.log(`Time taken: ${end - start} milliseconds`);
+			})
+		);
+
+		this.registerEvent(
+			this.app.vault.on("delete", (file) => {
+				if (!(file instanceof TFile)) return;
+				if (file.extension !== "canvas") return;
+				delete this.canvasFlows[file.path];
+				const changes = rebuildVaultFlow(this);
+				console.log("changes", JSON.stringify(changes, null, 2));
 			})
 		);
 
@@ -90,7 +100,8 @@ export default class BaseflowPlugin extends Plugin {
 			await handleCanvasUpdate(this.app, canvas, this.canvasFlows);
 		}
 
-		this.rebuildVaultFlow();
+		const changes = rebuildVaultFlow(this);
+		console.log("changes", JSON.stringify(changes, null, 2));
 
 		for (const base of baseFiles) {
 			this.handleBaseUpdate(base);
@@ -110,40 +121,6 @@ export default class BaseflowPlugin extends Plugin {
 
 	handleBaseUpdate(file: TFile) {
 		console.log("base create update");
-	}
-
-	rebuildVaultFlow() {
-		const previousVaultFlow = this.vaultFlow;
-		this.vaultFlow = {};
-
-		for (const canvasFlow of Object.values(this.canvasFlows)) {
-			for (const [path, node] of Object.entries(canvasFlow)) {
-				const existingNode = this.vaultFlow[path];
-
-				if (existingNode) {
-					existingNode.hasParent =
-						node.hasParent || existingNode.hasParent;
-
-					for (const childPath of node.childPaths) {
-						uniquePush(existingNode.childPaths, childPath);
-					}
-				} else {
-					this.vaultFlow[path] = {
-						hasParent: node.hasParent,
-						childPaths: [...node.childPaths],
-					};
-				}
-			}
-		}
-
-		const embeddedObjKeys = new Map();
-		embeddedObjKeys.set(/\.childPaths$/, "$value");
-
-		const changes = diff(previousVaultFlow, this.vaultFlow, {
-			embeddedObjKeys,
-		});
-
-		console.log("changes", JSON.stringify(changes, null, 2));
 	}
 
 	onunload() {}
