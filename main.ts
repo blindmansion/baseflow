@@ -1,12 +1,4 @@
-import {
-	App,
-	Plugin,
-	PluginSettingTab,
-	Setting,
-	TFile,
-	TFolder,
-} from "obsidian";
-import { diff, IChange } from "json-diff-ts";
+import { getLinkpath, Plugin, TFile } from "obsidian";
 
 // Remember to rename these classes and interfaces!
 
@@ -18,284 +10,256 @@ const DEFAULT_SETTINGS: BaseflowSettings = {
 	basePath: "Baseflow",
 };
 
-type BaseflowEdge = {
-	sourcePath: string;
-	targetPath: string;
+type BaseflowNodeData = {
+	hasParent: boolean;
+	childrenPaths: Set<string>;
 };
 
-type BaseflowCanvas = Record<string, BaseflowEdge>;
+type Baseflow = Map<string, BaseflowNodeData>;
 
-interface ObsidianCanvasNode {
-	id: string;
-	type: string;
-	file?: string;
-}
-
-interface ObsidianCanvasEdge {
-	id: string;
-	fromNode: string;
-	toNode: string;
-	fromEnd: "arrow" | "none" | undefined;
-	toEnd: "arrow" | "none" | undefined;
-}
-
-interface ObsidianCanvas {
-	nodes: ObsidianCanvasNode[];
-	edges: ObsidianCanvasEdge[];
-}
-
-export default class Baseflow extends Plugin {
+export default class BaseflowPlugin extends Plugin {
 	settings: BaseflowSettings;
-	sourcePathToTargetPaths: Map<string, Set<string>> = new Map();
-	canvasCache: Map<string, BaseflowCanvas> = new Map();
+	loaded = false;
+	canvasFlows: Map<string, Baseflow> = new Map();
+	vaultFlow: Baseflow = new Map();
 
 	async onload() {
 		await this.loadSettings();
 
+		this.app.workspace.onLayoutReady(() => {
+			this.onLayoutReadyCallback();
+		});
+
 		this.registerEvent(
-			this.app.vault.on("create", async (abstractFile) => {
-				if (!(abstractFile instanceof TFile)) {
-					return;
-				}
-
-				const file = abstractFile as TFile;
-
-				if (file.extension === "canvas") {
-					await this.handleCanvasChange(file);
-				}
+			this.app.metadataCache.on("changed", (file, data, cache) => {
+				if (!cache.frontmatterLinks) return;
+				this.handleNoteCreateUpdate(file);
 			})
 		);
 
 		this.registerEvent(
-			this.app.vault.on("modify", async (abstractFile) => {
-				if (!(abstractFile instanceof TFile)) {
-					return;
-				}
-
-				const file = abstractFile as TFile;
-
-				if (file.extension === "md") {
-					await this.handleMarkdownChange(file);
-				} else if (file.extension === "canvas") {
-					await this.handleCanvasChange(file);
-				} else if (file.extension === "base") {
-					await this.handleBaseChange(file);
-				}
+			this.app.vault.on("modify", async (file) => {
+				if (!(file instanceof TFile)) return;
+				if (file.extension !== "canvas") return;
+				const start = performance.now();
+				await this.handleCanvasCreateUpdate(file);
+				const end = performance.now();
+				console.log(`Time taken: ${end - start} milliseconds`);
 			})
 		);
-
-		// This adds a settings tab so the user can configure various aspects of the plugin
-		this.addSettingTab(new BaseflowSettingTab(this.app, this));
 	}
 
-	onunload() {}
+	async onLayoutReadyCallback() {
+		const noteFiles: TFile[] = [];
+		const baseFiles: TFile[] = [];
+		const canvasFiles: TFile[] = [];
 
-	obsidianCanvasToBaseflowCanvas(
-		obsidianCanvas: ObsidianCanvas
-	): BaseflowCanvas {
-		const baseflowCanvas: BaseflowCanvas = {};
-		const baseflowNodes: Record<string, string> = {};
-
-		for (const node of obsidianCanvas.nodes) {
-			// If it doesn't have a file key, skip
-			if (!node.file) {
-				continue;
+		for (const file of this.app.vault.getFiles()) {
+			if (!(file instanceof TFile)) continue;
+			switch (file.extension) {
+				case "md":
+					noteFiles.push(file);
+					break;
+				case "base":
+					baseFiles.push(file);
+					break;
+				case "canvas":
+					canvasFiles.push(file);
+					break;
 			}
-
-			baseflowNodes[node.id] = node.file;
 		}
 
-		const sourceTargetIds: Set<string> = new Set();
-
-		for (const edge of obsidianCanvas.edges) {
-			// If its fromNode id isn't in the nodes map, skip
-			const sourcePath = baseflowNodes[edge.fromNode];
-			if (!sourcePath) {
-				continue;
-			}
-
-			// If its toNode id isn't in the nodes map, skip
-			const targetPath = baseflowNodes[edge.toNode];
-			if (!targetPath) {
-				continue;
-			}
-
-			// If it's not a directed edge, skip
-			if (!edgeIsDirected(edge)) {
-				continue;
-			}
-
-			// If there's already an edge with the same source and target, skip
-			const sourceTargetId = `${sourcePath}-${targetPath}`;
-			if (sourceTargetIds.has(sourceTargetId)) {
-				continue;
-			}
-
-			sourceTargetIds.add(sourceTargetId);
-
-			baseflowCanvas[edge.id] = {
-				sourcePath,
-				targetPath,
-			};
+		for (const canvas of canvasFiles) {
+			await this.handleCanvasCreateUpdate(canvas, false);
 		}
 
-		return baseflowCanvas;
+		this.rebuildVaultFlow();
+
+		console.log(this.canvasFlows);
+		console.log(this.vaultFlow);
+
+		for (const base of baseFiles) {
+			this.handleBaseCreateUpdate(base);
+		}
+
+		for (const note of noteFiles) {
+			this.handleNoteCreateUpdate(note);
+		}
+
+		this.loaded = true;
 	}
 
-	async handleCanvasChange(file: TFile) {
-		const content = await this.app.vault.cachedRead(file);
-		const json = JSON.parse(content);
-
-		const baseflowCanvas = this.obsidianCanvasToBaseflowCanvas(json);
-
-		const cachedCanvas = this.canvasCache.get(file.path) ?? {};
-		const changeSet = diff(cachedCanvas, baseflowCanvas);
-
-		for (const change of changeSet) {
-			this.handleBaseflowChange(change, cachedCanvas);
-		}
-
-		this.canvasCache.set(file.path, baseflowCanvas);
-	}
-
-	handleBaseflowChange(change: IChange, cachedBaseflow: BaseflowCanvas) {
-		switch (change.type) {
-			case "ADD": {
-				const edge = change.value as BaseflowEdge;
-				this.addBaseflowEdge(edge);
-				break;
-			}
-			case "REMOVE": {
-				const edge = change.value as BaseflowEdge;
-				this.removeBaseflowEdge(edge);
-				break;
-			}
-			case "UPDATE": {
-				const edgeId = change.key;
-				const oldEdge = cachedBaseflow[edgeId];
-
-				if (!oldEdge) {
-					throw new Error(
-						`Edge ${edgeId} not found in cached baseflow`
-					);
-				}
-
-				this.removeBaseflowEdge(oldEdge);
-
-				const updatedEdge = { ...oldEdge };
-				for (const update of change.changes || []) {
-					updatedEdge[update.key as keyof BaseflowEdge] =
-						update.value;
-				}
-				this.addBaseflowEdge(updatedEdge);
-				break;
-			}
-		}
-
-		// Log out new source path to target paths
-		console.log(this.sourcePathToTargetPaths);
-	}
-
-	addBaseflowEdge(edge: BaseflowEdge) {
-		const targetPaths = this.sourcePathToTargetPaths.get(edge.sourcePath);
-		if (!targetPaths) {
-			this.sourcePathToTargetPaths.set(
-				edge.sourcePath,
-				new Set([edge.targetPath])
-			);
-		} else {
-			targetPaths.add(edge.targetPath);
-		}
-	}
-
-	removeBaseflowEdge(edge: BaseflowEdge) {
-		const targetPaths = this.sourcePathToTargetPaths.get(edge.sourcePath);
-		if (!targetPaths) {
-			return;
-		}
-
-		targetPaths.delete(edge.targetPath);
-		if (targetPaths.size === 0) {
-			this.sourcePathToTargetPaths.delete(edge.sourcePath);
-		}
-	}
-
-	async handleMarkdownChange(file: TFile) {
-		const processFn = (properties: Record<string, unknown>) => {
-			// If there's not a "baseflow" key, return
-			if (!properties.baseflow) {
-				return;
-			}
-
-			// If baseflow isn't an array, return
-			if (!Array.isArray(properties.baseflow)) {
-				return;
-			}
-
-			// For each item in the baseflow array,
-			for (const item of properties.baseflow) {
-				// Remove double square brackets by slicing two characters from the start and end
-				const name = item.slice(2, -2);
-
-				let filePath = name;
-
-				// If the name is a path, get the file in the base folder
-				if (!name.includes("/")) {
-					filePath = this.getFileInBaseFolderByName(name)?.path;
-				}
-
-				if (!filePath) {
-					console.log("not found");
-					continue;
-				}
-
-				console.log(filePath);
-
-				const targetPaths = this.sourcePathToTargetPaths.get(filePath);
-				if (!targetPaths) {
-					continue;
-				}
-
-				for (const targetPath of targetPaths) {
-					const targetAbstractFile =
-						this.app.vault.getAbstractFileByPath(targetPath);
-
-					if (!targetAbstractFile) {
-						continue;
-					}
-
-					if (!(targetAbstractFile instanceof TFile)) {
-						continue;
-					}
-
-					const targetFile = targetAbstractFile as TFile;
-
-					const name = targetFile.basename;
-
-					// Check the value of the yaml key with the name
-					const value = properties[name];
-
-					if (typeof value === "boolean" && value) {
-						console.log("MOVED", name, value);
-					}
-				}
-			}
-		};
-
+	handleNoteCreateUpdate(file: TFile) {
+		const processFn = this.createProcessFrontmatterFn(file);
 		this.app.fileManager.processFrontMatter(file, processFn);
 	}
 
-	async handleBaseChange(file: TFile) {}
-
-	getFileInBaseFolderByName(name: string): TFile | null {
-		const baseFolder = this.app.vault.getAbstractFileByPath(
-			`${this.settings.basePath}`
-		) as TFolder;
-
-		return baseFolder.children.find(
-			(child) => child.name === name
-		) as TFile;
+	handleBaseCreateUpdate(file: TFile) {
+		console.log("base create update");
 	}
+
+	async handleCanvasCreateUpdate(file: TFile, rebuildVaultFlow = true) {
+		const content = await this.app.vault.cachedRead(file);
+		const json = JSON.parse(content);
+
+		const baseCanvasNodes = new Map<
+			string,
+			{
+				path: string;
+				hasParent: boolean;
+				childrenPaths: Set<string>;
+			}
+		>();
+
+		for (const node of json.nodes) {
+			if (node.type !== "file") continue;
+
+			const filepath = node.file as string;
+
+			if (!filepath.endsWith(".base")) continue;
+
+			baseCanvasNodes.set(node.id, {
+				path: filepath,
+				hasParent: false,
+				childrenPaths: new Set(),
+			});
+		}
+
+		if (baseCanvasNodes.size === 0) {
+			this.canvasFlows.delete(file.path);
+			return;
+		}
+
+		let edgeExists = false;
+
+		for (const edge of json.edges) {
+			const sourceId = edge.fromNode;
+			const targetId = edge.toNode;
+
+			const sourceNode = baseCanvasNodes.get(sourceId);
+
+			if (!sourceNode) continue;
+
+			const targetNode = baseCanvasNodes.get(targetId);
+
+			if (!targetNode) continue;
+
+			if (sourceNode.path === targetNode.path) continue;
+
+			sourceNode.childrenPaths.add(targetNode.path);
+			targetNode.hasParent = true;
+			edgeExists = true;
+		}
+
+		if (!edgeExists) {
+			this.canvasFlows.delete(file.path);
+			return;
+		}
+
+		const canvasFlow = new Map<string, BaseflowNodeData>();
+
+		for (const node of baseCanvasNodes.values()) {
+			if (!node.hasParent && node.childrenPaths.size === 0) {
+				continue;
+			}
+
+			const existingNode = canvasFlow.get(node.path);
+
+			if (existingNode) {
+				existingNode.hasParent =
+					node.hasParent || existingNode.hasParent;
+
+				for (const childPath of node.childrenPaths) {
+					existingNode.childrenPaths.add(childPath);
+				}
+			} else {
+				canvasFlow.set(node.path, {
+					hasParent: node.hasParent,
+					childrenPaths: node.childrenPaths,
+				});
+			}
+		}
+
+		if (canvasFlow.size === 0) {
+			this.canvasFlows.delete(file.path);
+			console.log(this.canvasFlows);
+			return;
+		}
+
+		this.canvasFlows.set(file.path, canvasFlow);
+
+		if (rebuildVaultFlow) {
+			this.rebuildVaultFlow();
+			console.log("rebuilt vault flow", this.vaultFlow);
+		}
+	}
+
+	rebuildVaultFlow() {
+		this.vaultFlow = new Map();
+
+		for (const canvasFlow of this.canvasFlows.values()) {
+			for (const [path, node] of canvasFlow.entries()) {
+				const existingNode = this.vaultFlow.get(path);
+
+				if (existingNode) {
+					existingNode.hasParent =
+						node.hasParent || existingNode.hasParent;
+
+					for (const childPath of node.childrenPaths) {
+						existingNode.childrenPaths.add(childPath);
+					}
+				} else {
+					this.vaultFlow.set(path, {
+						hasParent: node.hasParent,
+						childrenPaths: node.childrenPaths,
+					});
+				}
+			}
+		}
+	}
+
+	createProcessFrontmatterFn(file: TFile): (frontmatter: any) => void {
+		return (frontmatter: any) => {
+			console.log("frontmatter check");
+			if (!frontmatter.baseflow) return;
+			if (!Array.isArray(frontmatter.baseflow)) return;
+
+			const links = frontmatter.baseflow;
+
+			const baseFiles: TFile[] = [];
+
+			for (const link of links) {
+				const bracketsRemoved = link.slice(2, -2);
+				const linkPath = getLinkpath(bracketsRemoved);
+
+				if (!linkPath.endsWith(".base")) continue;
+
+				const linkedFile = this.app.metadataCache.getFirstLinkpathDest(
+					linkPath,
+					file.path
+				);
+
+				if (!linkedFile) {
+					continue;
+				}
+
+				baseFiles.push(linkedFile);
+			}
+
+			for (const key of Object.keys(frontmatter)) {
+				if (!key.endsWith(".bf")) continue;
+
+				const baseFile = baseFiles.find(
+					(file) => file.basename === key
+				);
+				if (!baseFile) continue;
+
+				//
+			}
+		};
+	}
+
+	onunload() {}
 
 	async loadSettings() {
 		this.settings = Object.assign(
@@ -307,40 +271,5 @@ export default class Baseflow extends Plugin {
 
 	async saveSettings() {
 		await this.saveData(this.settings);
-	}
-}
-
-function edgeIsDirected(edge: ObsidianCanvasEdge) {
-	return (
-		(edge.fromEnd === "none" || edge.fromEnd === undefined) &&
-		(edge.toEnd === "arrow" || edge.toEnd === undefined)
-	);
-}
-
-class BaseflowSettingTab extends PluginSettingTab {
-	plugin: Baseflow;
-
-	constructor(app: App, plugin: Baseflow) {
-		super(app, plugin);
-		this.plugin = plugin;
-	}
-
-	display(): void {
-		const { containerEl } = this;
-
-		containerEl.empty();
-
-		new Setting(containerEl)
-			.setName("Base Path")
-			.setDesc("The path to the base of your project")
-			.addText((text) =>
-				text
-					.setPlaceholder("Enter your base path")
-					.setValue(this.plugin.settings.basePath)
-					.onChange(async (value) => {
-						this.plugin.settings.basePath = value;
-						await this.plugin.saveSettings();
-					})
-			);
 	}
 }
