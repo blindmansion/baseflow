@@ -1,20 +1,9 @@
-import { getLinkpath, Plugin, TFile } from "obsidian";
+import { Plugin, TFile } from "obsidian";
 import { diff } from "json-diff-ts";
-
-interface BaseflowSettings {
-	basePath: string;
-}
-
-const DEFAULT_SETTINGS: BaseflowSettings = {
-	basePath: "Baseflow",
-};
-
-type BaseflowNodeData = {
-	hasParent: boolean;
-	childPaths: string[];
-};
-
-type Baseflow = Record<string, BaseflowNodeData>;
+import { handleCanvasUpdate } from "src/handleCanvasUpdate";
+import { uniquePush } from "src/util";
+import { BaseflowSettings, Baseflow, DEFAULT_SETTINGS } from "src/models";
+import { createProcessFrontmatterFn } from "src/createProcessFrontmatterFn";
 
 export default class BaseflowPlugin extends Plugin {
 	settings: BaseflowSettings;
@@ -32,7 +21,7 @@ export default class BaseflowPlugin extends Plugin {
 		this.registerEvent(
 			this.app.metadataCache.on("changed", (file, data, cache) => {
 				if (!cache.frontmatterLinks) return;
-				this.handleNoteCreateUpdate(file);
+				this.handleNoteUpdate(file);
 			})
 		);
 
@@ -41,7 +30,11 @@ export default class BaseflowPlugin extends Plugin {
 				if (!(file instanceof TFile)) return;
 				if (file.extension !== "canvas") return;
 				const start = performance.now();
-				const hasChanges = await this.handleCanvasCreateUpdate(file);
+				const hasChanges = await handleCanvasUpdate(
+					this.app,
+					file,
+					this.canvasFlows
+				);
 				if (hasChanges) {
 					this.rebuildVaultFlow();
 					console.log(
@@ -94,141 +87,29 @@ export default class BaseflowPlugin extends Plugin {
 		}
 
 		for (const canvas of canvasFiles) {
-			await this.handleCanvasCreateUpdate(canvas);
+			await handleCanvasUpdate(this.app, canvas, this.canvasFlows);
 		}
 
 		this.rebuildVaultFlow();
 
 		for (const base of baseFiles) {
-			this.handleBaseCreateUpdate(base);
+			this.handleBaseUpdate(base);
 		}
 
 		for (const note of noteFiles) {
-			this.handleNoteCreateUpdate(note);
+			this.handleNoteUpdate(note);
 		}
 
 		this.loaded = true;
 	}
 
-	handleNoteCreateUpdate(file: TFile) {
-		const processFn = this.createProcessFrontmatterFn(file);
+	handleNoteUpdate(file: TFile) {
+		const processFn = createProcessFrontmatterFn(this.app, file);
 		this.app.fileManager.processFrontMatter(file, processFn);
 	}
 
-	handleBaseCreateUpdate(file: TFile) {
+	handleBaseUpdate(file: TFile) {
 		console.log("base create update");
-	}
-
-	async handleCanvasCreateUpdate(file: TFile): Promise<boolean> {
-		const content = await this.app.vault.cachedRead(file);
-		const json = JSON.parse(content);
-
-		const baseCanvasNodes = new Map<
-			string,
-			{
-				path: string;
-				hasParent: boolean;
-				childPaths: string[];
-			}
-		>();
-
-		for (const node of json.nodes) {
-			if (node.type !== "file") continue;
-
-			const filepath = node.file as string;
-
-			if (!filepath.endsWith(".base")) continue;
-
-			baseCanvasNodes.set(node.id, {
-				path: filepath,
-				hasParent: false,
-				childPaths: [],
-			});
-		}
-
-		let newCanvasFlow: Baseflow | undefined = undefined;
-
-		if (baseCanvasNodes.size === 0) {
-			newCanvasFlow = undefined;
-		} else {
-			let edgeExists = false;
-
-			for (const edge of json.edges) {
-				const sourceId = edge.fromNode;
-				const targetId = edge.toNode;
-
-				const sourceNode = baseCanvasNodes.get(sourceId);
-
-				if (!sourceNode) continue;
-
-				const targetNode = baseCanvasNodes.get(targetId);
-
-				if (!targetNode) continue;
-
-				if (sourceNode.path === targetNode.path) continue;
-
-				uniquePush(sourceNode.childPaths, targetNode.path);
-				targetNode.hasParent = true;
-				edgeExists = true;
-			}
-
-			if (!edgeExists) {
-				newCanvasFlow = undefined;
-			} else {
-				const canvasFlow: Baseflow = {};
-
-				for (const node of baseCanvasNodes.values()) {
-					if (!node.hasParent && node.childPaths.length === 0) {
-						continue;
-					}
-
-					const existingNode = canvasFlow[node.path];
-
-					if (existingNode) {
-						existingNode.hasParent =
-							node.hasParent || existingNode.hasParent;
-
-						for (const childPath of node.childPaths) {
-							uniquePush(existingNode.childPaths, childPath);
-						}
-					} else {
-						canvasFlow[node.path] = {
-							hasParent: node.hasParent,
-							childPaths: [...node.childPaths],
-						};
-					}
-				}
-
-				if (Object.keys(canvasFlow).length === 0) {
-					newCanvasFlow = undefined;
-				} else {
-					newCanvasFlow = canvasFlow;
-				}
-			}
-		}
-
-		// Compare with current state to detect changes
-		const currentCanvasFlow = this.canvasFlows[file.path];
-
-		const embeddedObjKeys = new Map();
-		embeddedObjKeys.set(/\.childPaths$/, "$value");
-
-		const changes = diff(currentCanvasFlow || {}, newCanvasFlow || {}, {
-			embeddedObjKeys,
-		});
-
-		if (changes.length === 0) {
-			return false; // No changes detected
-		}
-
-		// Apply the changes
-		if (newCanvasFlow === undefined) {
-			delete this.canvasFlows[file.path];
-		} else {
-			this.canvasFlows[file.path] = newCanvasFlow;
-		}
-
-		return true; // Changes detected
 	}
 
 	rebuildVaultFlow() {
@@ -265,47 +146,6 @@ export default class BaseflowPlugin extends Plugin {
 		console.log("changes", JSON.stringify(changes, null, 2));
 	}
 
-	createProcessFrontmatterFn(file: TFile): (frontmatter: any) => void {
-		return (frontmatter: any) => {
-			console.log("frontmatter check");
-			if (!frontmatter.baseflow) return;
-			if (!Array.isArray(frontmatter.baseflow)) return;
-
-			const links = frontmatter.baseflow;
-
-			const baseFiles: TFile[] = [];
-
-			for (const link of links) {
-				const bracketsRemoved = link.slice(2, -2);
-				const linkPath = getLinkpath(bracketsRemoved);
-
-				if (!linkPath.endsWith(".base")) continue;
-
-				const linkedFile = this.app.metadataCache.getFirstLinkpathDest(
-					linkPath,
-					file.path
-				);
-
-				if (!linkedFile) {
-					continue;
-				}
-
-				baseFiles.push(linkedFile);
-			}
-
-			for (const key of Object.keys(frontmatter)) {
-				if (!key.endsWith(".bf")) continue;
-
-				const baseFile = baseFiles.find(
-					(file) => file.basename === key
-				);
-				if (!baseFile) continue;
-
-				//
-			}
-		};
-	}
-
 	onunload() {}
 
 	async loadSettings() {
@@ -319,9 +159,4 @@ export default class BaseflowPlugin extends Plugin {
 	async saveSettings() {
 		await this.saveData(this.settings);
 	}
-}
-
-function uniquePush<T>(array: T[], item: T) {
-	if (array.includes(item)) return;
-	array.push(item);
 }
