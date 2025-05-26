@@ -87,8 +87,6 @@ async function handleBaseRemove(
 	baseFile: TFile,
 	yamlData: any
 ) {
-	console.log("handleBaseRemove", JSON.stringify(change, null, 2));
-
 	const childNameProperties = getChildNamePropertiesFromPaths(
 		change.value.childPaths
 	);
@@ -115,8 +113,6 @@ async function handleBaseUpdate(
 	baseFile: TFile,
 	yamlData: any
 ) {
-	console.log("handleBaseUpdate", JSON.stringify(change, null, 2));
-
 	if (!change.changes) return;
 
 	for (const subChange of change.changes) {
