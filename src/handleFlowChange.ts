@@ -1,7 +1,6 @@
 import { IChange } from "json-diff-ts";
 import BaseflowPlugin from "main";
 import { parseYaml, stringifyYaml, TFile } from "obsidian";
-import { BaseflowNodeData } from "./models";
 import { uniquePush } from "./util";
 
 export async function handleFlowChanges(
@@ -24,39 +23,25 @@ async function handleFlowChange(plugin: BaseflowPlugin, change: IChange) {
 
 	const content = await plugin.app.vault.read(baseFile);
 	const yamlData = parseYaml(content);
-	console.log("before", JSON.stringify(yamlData, null, 2));
-
-	const flowData = plugin.vaultFlow[path];
-
-	if (!flowData && change.type !== "REMOVE") {
-		throw new Error("Flow data not found");
-	}
 
 	switch (change.type) {
 		case "ADD":
-			await handleBaseAdd(change, baseFile, flowData, yamlData);
+			await handleBaseAdd(change, baseFile, yamlData);
 			break;
 		case "REMOVE":
-			await handleBaseRemove(change, baseFile, flowData, yamlData);
+			await handleBaseRemove(change, baseFile, yamlData);
 			break;
 		case "UPDATE":
-			await handleBaseUpdate(change, baseFile, flowData, yamlData);
+			await handleBaseUpdate(change, baseFile, yamlData);
 			break;
 	}
-
-	console.log("after", JSON.stringify(yamlData, null, 2));
 
 	await plugin.app.vault.modify(baseFile, stringifyYaml(yamlData));
 }
 
-async function handleBaseAdd(
-	change: IChange,
-	baseFile: TFile,
-	flowData: BaseflowNodeData,
-	yamlData: any
-) {
+async function handleBaseAdd(change: IChange, baseFile: TFile, yamlData: any) {
 	const childNameProperties = getChildNamePropertiesFromPaths(
-		flowData.childPaths
+		change.value.childPaths
 	);
 
 	const view = yamlData.views?.[0];
@@ -77,12 +62,29 @@ async function handleBaseAdd(
 			}
 		}
 	}
+
+	if (!change.value.hasParent) return;
+
+	const baseFilter = `contains(property.baseflow, "[[${baseFile.name}]]")`;
+
+	const filters = yamlData.filters;
+
+	if (!filters) {
+		yamlData.filters = {
+			and: [baseFilter],
+		};
+	} else {
+		if (!filters.and) {
+			filters.and = [baseFilter];
+		} else {
+			uniquePush(filters.and, baseFilter);
+		}
+	}
 }
 
 async function handleBaseRemove(
 	change: IChange,
 	baseFile: TFile,
-	flowData: BaseflowNodeData,
 	yamlData: any
 ) {
 	console.log("handleBaseRemove", JSON.stringify(change, null, 2));
@@ -111,7 +113,6 @@ async function handleBaseRemove(
 async function handleBaseUpdate(
 	change: IChange,
 	baseFile: TFile,
-	flowData: BaseflowNodeData,
 	yamlData: any
 ) {
 	console.log("handleBaseUpdate", JSON.stringify(change, null, 2));
@@ -140,22 +141,10 @@ async function handleBaseUpdate(
 						}
 					}
 
-					console.log("childPathsToAdd", childPathsToAdd);
-					console.log("childPathsToRemove", childPathsToRemove);
-
 					const childNamePropertiesToAdd =
 						getChildNamePropertiesFromPaths(childPathsToAdd);
 					const childNamePropertiesToRemove =
 						getChildNamePropertiesFromPaths(childPathsToRemove);
-
-					console.log(
-						"childNamePropertiesToAdd",
-						childNamePropertiesToAdd
-					);
-					console.log(
-						"childNamePropertiesToRemove",
-						childNamePropertiesToRemove
-					);
 
 					const view = yamlData.views?.[0];
 
@@ -190,7 +179,25 @@ async function handleBaseUpdate(
 				}
 				break;
 			case "hasParent":
-				console.log("hasParent", subChange.value);
+				{
+					if (!subChange.value) return;
+
+					const baseFilter = `contains(property.baseflow, "[[${baseFile.name}]]")`;
+
+					const filters = yamlData.filters;
+
+					if (!filters) {
+						yamlData.filters = {
+							and: [baseFilter],
+						};
+					} else {
+						if (!filters.and) {
+							filters.and = [baseFilter];
+						} else {
+							uniquePush(filters.and, baseFilter);
+						}
+					}
+				}
 				break;
 		}
 	}
