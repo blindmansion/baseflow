@@ -1,43 +1,86 @@
-import { App, TFile, getLinkpath } from "obsidian";
+import BaseflowPlugin from "main";
 
-export function createProcessFrontmatterFn(
-	app: App,
-	file: TFile
-): (frontmatter: any) => void {
-	return (frontmatter: any) => {
-		console.log("frontmatter check");
-		if (!frontmatter.baseflow) return;
-		if (!Array.isArray(frontmatter.baseflow)) return;
+export function processFrontmatterFn(
+	frontmatter: Record<string, unknown>,
+	plugin: BaseflowPlugin
+): void {
+	let hasPropertyListeningFor = false;
+	let propertyName = "";
 
-		const links = frontmatter.baseflow;
+	console.log("Frontmatter", frontmatter);
 
-		const baseFiles: TFile[] = [];
+	for (const property of plugin.activePropertiesToListenFor) {
+		const value = frontmatter[property];
 
-		for (const link of links) {
-			const bracketsRemoved = link.slice(2, -2);
-			const linkPath = getLinkpath(bracketsRemoved);
+		if (value === true) {
+			hasPropertyListeningFor = true;
+			propertyName = property;
+			break;
+		}
+	}
 
-			if (!linkPath.endsWith(".base")) continue;
+	if (!hasPropertyListeningFor) return;
 
-			const linkedFile = app.metadataCache.getFirstLinkpathDest(
-				linkPath,
-				file.path
-			);
+	console.log(propertyName, "is true");
 
-			if (!linkedFile) {
-				continue;
+	const vaultFlow = plugin.vaultFlow;
+
+	const baseName = `${propertyName}.base`;
+
+	// Find the key that ends with "propertyName.base"
+	const basePath = Object.keys(vaultFlow).find((key) =>
+		key.endsWith(baseName)
+	);
+
+	if (!basePath) return;
+
+	const baseFile = plugin.app.vault.getFileByPath(basePath);
+
+	if (!baseFile) return;
+
+	const baseData = vaultFlow[basePath];
+
+	console.log(baseData, "is the base");
+
+	console.log(basePath, "is the base path");
+
+	const link = `[[${baseName}]]`;
+
+	if (frontmatter.baseflow) {
+		if (Array.isArray(frontmatter.baseflow)) {
+			const currentLinks = frontmatter.baseflow;
+
+			const pathsToRemove: string[] = [];
+
+			for (const [path, data] of Object.entries(plugin.vaultFlow)) {
+				// Remove all links which have the basePath as a child
+				if (data.childPaths.includes(basePath)) {
+					pathsToRemove.push(path);
+					console.log("removing", path);
+				}
 			}
 
-			baseFiles.push(linkedFile);
+			const linksToRemove = pathsToRemove.map((path) => {
+				return `[[${path.split("/").pop()}]]`;
+			});
+
+			// Filter out the links to remove
+			const newLinks: Set<string> = new Set(
+				currentLinks.filter((link) => !linksToRemove.includes(link))
+			);
+
+			newLinks.add(link);
+
+			frontmatter.baseflow = [...newLinks];
+		} else {
+			frontmatter.baseflow = [link];
 		}
+	} else {
+		frontmatter.baseflow = [link];
+	}
 
-		for (const key of Object.keys(frontmatter)) {
-			if (!key.endsWith(".bf")) continue;
-
-			const baseFile = baseFiles.find((file) => file.basename === key);
-			if (!baseFile) continue;
-
-			//
-		}
-	};
+	// Now remove all properties matching the activePropertiesToListenFor
+	for (const property of plugin.activePropertiesToListenFor) {
+		delete frontmatter[property];
+	}
 }

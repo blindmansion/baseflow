@@ -1,5 +1,5 @@
 import { Plugin, TFile, stringifyYaml } from "obsidian";
-import { createProcessFrontmatterFn } from "src/createProcessFrontmatterFn";
+import { processFrontmatterFn } from "src/createProcessFrontmatterFn";
 import { handleCanvasUpdate } from "src/handleCanvasUpdate";
 import { BaseflowSettings, Baseflow, DEFAULT_SETTINGS } from "src/models";
 import { rebuildVaultFlow } from "src/rebuildVaultFlow";
@@ -9,6 +9,7 @@ export default class BaseflowPlugin extends Plugin {
 	loaded = false;
 	canvasFlows: Record<string, Baseflow> = {};
 	vaultFlow: Baseflow = {};
+	activePropertiesToListenFor: string[] = [];
 
 	async onload() {
 		await this.loadSettings();
@@ -19,7 +20,6 @@ export default class BaseflowPlugin extends Plugin {
 
 		this.registerEvent(
 			this.app.metadataCache.on("changed", (file, data, cache) => {
-				if (!cache.frontmatterLinks) return;
 				this.handleNoteUpdate(file);
 			})
 		);
@@ -127,8 +127,9 @@ export default class BaseflowPlugin extends Plugin {
 	}
 
 	handleNoteUpdate(file: TFile) {
-		const processFn = createProcessFrontmatterFn(this.app, file);
-		this.app.fileManager.processFrontMatter(file, processFn);
+		this.app.fileManager.processFrontMatter(file, (frontmatter) => {
+			processFrontmatterFn(frontmatter, this);
+		});
 	}
 
 	onunload() {}

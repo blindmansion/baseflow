@@ -1,7 +1,7 @@
 import { IChange } from "json-diff-ts";
 import BaseflowPlugin from "main";
 import { parseYaml, stringifyYaml, TFile } from "obsidian";
-import { uniquePush } from "./util";
+import { getChildNamePropertiesFromPaths, uniquePush } from "./util";
 
 export async function handleFlowChanges(
 	plugin: BaseflowPlugin,
@@ -197,17 +197,4 @@ async function handleBaseUpdate(
 				break;
 		}
 	}
-}
-
-function getChildNamePropertiesFromPaths(childPaths: string[]): string[] {
-	const childNameProperties: string[] = [];
-
-	for (const childPath of childPaths) {
-		const childName = childPath.split("/").pop()?.split(".")[0];
-		if (childName) {
-			uniquePush(childNameProperties, childName);
-		}
-	}
-
-	return childNameProperties;
 }

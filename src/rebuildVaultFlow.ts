@@ -1,6 +1,6 @@
 import { diff } from "json-diff-ts";
 import BaseflowPlugin from "main";
-import { uniquePush } from "./util";
+import { getChildNamePropertiesFromPaths, uniquePush } from "./util";
 import { handleFlowChanges } from "./handleFlowChange";
 
 export async function rebuildVaultFlow(plugin: BaseflowPlugin): Promise<void> {
@@ -35,4 +35,19 @@ export async function rebuildVaultFlow(plugin: BaseflowPlugin): Promise<void> {
 	});
 
 	await handleFlowChanges(plugin, changes);
+
+	updateActivePropertiesToListenFor(plugin);
+}
+
+function updateActivePropertiesToListenFor(plugin: BaseflowPlugin) {
+	const allChildPaths = Object.values(plugin.vaultFlow).flatMap(
+		(node) => node.childPaths
+	);
+
+	const activePropertiesToListenFor =
+		getChildNamePropertiesFromPaths(allChildPaths);
+
+	console.log("activePropertiesToListenFor", activePropertiesToListenFor);
+
+	plugin.activePropertiesToListenFor = activePropertiesToListenFor;
 }
