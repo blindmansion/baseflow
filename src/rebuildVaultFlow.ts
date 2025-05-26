@@ -1,8 +1,9 @@
-import { diff, IChange } from "json-diff-ts";
+import { diff } from "json-diff-ts";
 import BaseflowPlugin from "main";
 import { uniquePush } from "./util";
+import { handleFlowChanges } from "./handleFlowChange";
 
-export function rebuildVaultFlow(plugin: BaseflowPlugin): IChange[] {
+export async function rebuildVaultFlow(plugin: BaseflowPlugin): Promise<void> {
 	const previousVaultFlow = plugin.vaultFlow;
 	plugin.vaultFlow = {};
 
@@ -33,5 +34,5 @@ export function rebuildVaultFlow(plugin: BaseflowPlugin): IChange[] {
 		embeddedObjKeys,
 	});
 
-	return changes;
+	await handleFlowChanges(plugin, changes);
 }
