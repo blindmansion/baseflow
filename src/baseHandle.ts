@@ -19,12 +19,23 @@ export class BaseHandle {
 			return;
 		}
 		this.needsUpdate = false;
-		// TODO: Update yaml
 		const content = await app.vault.read(this.file);
-		const yaml = parseYaml(content);
+
+		let yaml = {};
+
+		if (content != "") {
+			yaml = parseYaml(content);
+		}
+
+		console.log("yaml", JSON.stringify(yaml, null, 2));
 
 		if (this.parents.size > 0) {
-			BaseYaml.addChildNodeFilter(yaml, this.getFilterString());
+			BaseYaml.addNonSourceNodeFilter(yaml, this.getFilterString());
+		} else {
+			BaseYaml.setSourceNodeFilters(
+				yaml,
+				this.getChildren().map((child) => child.getFilterString())
+			);
 		}
 
 		const childColumns: Column[] = Array.from(this.children).map(
@@ -53,7 +64,6 @@ export class BaseHandle {
 	}
 
 	remove() {
-		// Create copies to avoid mutation during iteration
 		for (const child of Array.from(this.children)) {
 			this.removeChild(child);
 		}
@@ -66,15 +76,14 @@ export class BaseHandle {
 	}
 
 	getParents(): BaseHandle[] {
-		return Array.from(this.parents); // Convert Set to array
+		return Array.from(this.parents);
 	}
 
 	getChildren(): BaseHandle[] {
-		return Array.from(this.children); // Convert Set to array
+		return Array.from(this.children);
 	}
 
 	addChild(child: BaseHandle) {
-		// Avoid self-references (Set automatically handles duplicates)
 		if (child === this) {
 			return;
 		}
@@ -90,7 +99,6 @@ export class BaseHandle {
 	}
 
 	private addParent(parent: BaseHandle) {
-		// Avoid self-references (Set automatically handles duplicates)
 		if (parent === this) {
 			return;
 		}

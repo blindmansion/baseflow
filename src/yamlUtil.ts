@@ -9,7 +9,7 @@ export type Sort = {
 };
 
 export const BaseYaml = {
-	addChildNodeFilter: (yaml: any, filter: string) => {
+	addNonSourceNodeFilter: (yaml: any, filter: string) => {
 		if (!yaml.filters) {
 			yaml.filters = {};
 		}
@@ -20,14 +20,57 @@ export const BaseYaml = {
 
 		let andFilters = yaml.filters.and as Array<any>;
 
-		andFilters = andFilters.filter(
-			(filterString: any) =>
-				!filterString.startsWith("contains(property.baseflow,")
-		) as Array<any>;
+		andFilters = andFilters.filter((filterString: any) => {
+			if (typeof filterString !== "string") {
+				return true;
+			}
+
+			return !filterString.startsWith("contains(property.baseflow,");
+		}) as Array<any>;
 
 		andFilters.push(filter);
 
 		yaml.filters.and = andFilters;
+	},
+	setSourceNodeFilters: (yaml: any, filters: string[]) => {
+		console.log("yaml", yaml);
+		if (!yaml.filters) {
+			yaml.filters = {};
+		}
+
+		if (!yaml.filters.and) {
+			yaml.filters.and = [];
+		}
+
+		console.log(
+			"yaml.filters.and",
+			JSON.stringify(yaml.filters.and, null, 2)
+		);
+
+		// Get the "not" filters within the and array
+		const notFilters = yaml.filters.and.filter((filter: any) => filter.not);
+
+		// For each not filter
+		for (const notFilter of notFilters) {
+			console.log("notFilter", notFilter);
+
+			// For each element of the not filter
+			for (const filter of notFilter.not) {
+				if (filter.includes("contains(property.baseflow,")) {
+					yaml.filters.and = yaml.filters.and.filter(
+						(filter: any) => filter !== notFilter
+					);
+				}
+			}
+		}
+
+		// Create a new not filter
+		const newNotFilter = {
+			not: filters,
+		};
+
+		// Add the new not filter to the and array
+		yaml.filters.and.push(newNotFilter);
 	},
 	setColumns: (yaml: any, columns: Column[]) => {
 		// Column order
@@ -36,7 +79,10 @@ export const BaseYaml = {
 		}
 
 		if (!yaml.views[0]) {
-			yaml.views[0] = {};
+			yaml.views[0] = {
+				name: "Table",
+				type: "table",
+			};
 		}
 
 		if (!yaml.views[0].order) {

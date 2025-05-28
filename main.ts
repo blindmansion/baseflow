@@ -94,6 +94,19 @@ export default class BaseflowPlugin extends Plugin {
 				}
 			},
 		});
+
+		this.addCommand({
+			id: "clear-all-bases",
+			name: "Clear all bases",
+			callback: async () => {
+				// For all base files, set their content to empty
+				for (const file of this.app.vault.getFiles()) {
+					if (!(file instanceof TFile)) continue;
+					if (file.extension !== "base") continue;
+					await this.app.vault.modify(file, "");
+				}
+			},
+		});
 	}
 
 	async onLayoutReadyCallback() {
