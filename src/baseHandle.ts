@@ -20,7 +20,6 @@ export class BaseHandle {
 		}
 		this.needsUpdate = false;
 		// TODO: Update yaml
-		console.log("Updating yaml for", this.file.basename);
 		const content = await app.vault.read(this.file);
 		const yaml = parseYaml(content);
 
@@ -43,12 +42,13 @@ export class BaseHandle {
 			},
 		]);
 
-		BaseYaml.setSort(yaml, {
-			column: `property.${this.getEnteredPropertyName()}`,
-			direction: "ASC",
-		});
+		if (this.parents.size > 0) {
+			BaseYaml.setSort(yaml, {
+				column: `property.${this.getEnteredPropertyName()}`,
+				direction: "ASC",
+			});
+		}
 
-		console.log("updated yaml", JSON.stringify(yaml, null, 2));
 		await app.vault.modify(this.file, JSON.stringify(yaml, null, 2));
 	}
 
@@ -112,7 +112,8 @@ export class BaseHandle {
 	}
 
 	getLink(sourcepath: string, app: App): string {
-		return app.fileManager.generateMarkdownLink(this.file, sourcepath);
+		// return app.fileManager.generateMarkdownLink(this.file, sourcepath);
+		return `[[${this.file.name}]]`;
 	}
 
 	getBasename(): string | null {

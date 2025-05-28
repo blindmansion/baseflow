@@ -172,7 +172,9 @@ export class Baseflow {
 		enteredProperty: string,
 		sourcepath: string
 	): string {
-		const basename = enteredProperty.replace("entered-", "");
+		const basename = enteredProperty
+			.replace("entered-", "")
+			.replace(".baseflow", "");
 		return this.getPathFromBasename(basename, sourcepath);
 	}
 
@@ -180,7 +182,7 @@ export class Baseflow {
 		toProperty: string,
 		sourcepath: string
 	): string {
-		const basename = toProperty.replace("to-", "");
+		const basename = toProperty.replace("to-", "").replace(".baseflow", "");
 		return this.getPathFromBasename(basename, sourcepath);
 	}
 }

@@ -1,17 +1,13 @@
-import { diff } from "json-diff-ts";
-import BaseflowPlugin from "main";
-import { getChildNamePropertiesFromPaths } from "./util";
+import { diff, IChange } from "json-diff-ts";
 import { BaseflowJson } from "./models";
-import { Baseflow } from "./baseflow";
 
 export async function rebuildVaultFlow(
 	vaultFlowJson: BaseflowJson,
-	canvasFlows: Record<string, BaseflowJson>,
-	baseflow: Baseflow
-): Promise<BaseflowJson> {
-	// Log out current vault flow
-	console.log("current vault flow", JSON.stringify(vaultFlowJson, null, 2));
-
+	canvasFlows: Record<string, BaseflowJson>
+): Promise<{
+	json: BaseflowJson;
+	changes: IChange[];
+}> {
 	const newVaultFlowJson: BaseflowJson = {};
 
 	for (const canvasFlow of Object.values(canvasFlows)) {
@@ -32,28 +28,8 @@ export async function rebuildVaultFlow(
 
 	const changes = diff(vaultFlowJson, newVaultFlowJson);
 
-	// Log out changes
-	console.log("changes", JSON.stringify(changes, null, 2));
-
-	// Log out new vault flow
-	console.log("new vault flow", JSON.stringify(newVaultFlowJson, null, 2));
-
-	baseflow.applyChanges(changes);
-
-	baseflow.log();
-
-	return newVaultFlowJson;
-}
-
-function updateActivePropertiesToListenFor(plugin: BaseflowPlugin) {
-	const allChildPaths = Object.values(plugin.vaultFlowJson).flatMap(
-		(childPaths) => Object.keys(childPaths)
-	);
-
-	const activePropertiesToListenFor =
-		getChildNamePropertiesFromPaths(allChildPaths);
-
-	console.log("activePropertiesToListenFor", activePropertiesToListenFor);
-
-	plugin.activePropertiesToListenFor = activePropertiesToListenFor;
+	return {
+		json: newVaultFlowJson,
+		changes,
+	};
 }

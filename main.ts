@@ -38,11 +38,7 @@ export default class BaseflowPlugin extends Plugin {
 				);
 
 				if (hasChanges) {
-					this.vaultFlowJson = await rebuildVaultFlow(
-						this.vaultFlowJson,
-						this.canvasFlows,
-						this.baseflow
-					);
+					await this.updateBaseflow();
 				}
 			})
 		);
@@ -53,11 +49,7 @@ export default class BaseflowPlugin extends Plugin {
 				if (file.extension !== "canvas") return;
 				delete this.canvasFlows[file.path];
 
-				this.vaultFlowJson = await rebuildVaultFlow(
-					this.vaultFlowJson,
-					this.canvasFlows,
-					this.baseflow
-				);
+				await this.updateBaseflow();
 			})
 		);
 
@@ -71,14 +63,37 @@ export default class BaseflowPlugin extends Plugin {
 					this.canvasFlows[file.path] = oldCanvas;
 					delete this.canvasFlows[oldPath];
 
-					this.vaultFlowJson = await rebuildVaultFlow(
-						this.vaultFlowJson,
-						this.canvasFlows,
-						this.baseflow
-					);
+					await this.updateBaseflow();
 				}
 			})
 		);
+
+		this.addCommand({
+			id: "clear-all-baseflow-properties",
+			name: "Clear all baseflow properties",
+			callback: () => {
+				// For all markdown files, clear all baseflow properties
+				for (const file of this.app.vault.getMarkdownFiles()) {
+					// Skip the template file
+					if (file.path === this.templateFilePath) continue;
+
+					this.app.fileManager.processFrontMatter(
+						file,
+						(frontmatter) => {
+							// For all keys
+							for (const key in frontmatter) {
+								if (
+									key.endsWith(".baseflow") ||
+									key === "baseflow"
+								) {
+									delete frontmatter[key];
+								}
+							}
+						}
+					);
+				}
+			},
+		});
 	}
 
 	async onLayoutReadyCallback() {
@@ -105,11 +120,7 @@ export default class BaseflowPlugin extends Plugin {
 			await handleCanvasUpdate(this.app, canvas, this.canvasFlows);
 		}
 
-		this.vaultFlowJson = await rebuildVaultFlow(
-			this.vaultFlowJson,
-			this.canvasFlows,
-			this.baseflow
-		);
+		await this.updateBaseflow();
 
 		for (const note of noteFiles) {
 			this.handleNoteUpdate(note);
@@ -118,9 +129,48 @@ export default class BaseflowPlugin extends Plugin {
 		this.loaded = true;
 	}
 
+	async updateBaseflow() {
+		const { json, changes } = await rebuildVaultFlow(
+			this.vaultFlowJson,
+			this.canvasFlows
+		);
+
+		this.vaultFlowJson = json;
+		await this.baseflow.applyChanges(changes);
+
+		await this.updateTemplateFile();
+	}
+
+	async updateTemplateFile() {
+		let file = this.app.vault.getFileByPath(this.templateFilePath);
+
+		if (!file) {
+			file = await this.app.vault.create(this.templateFilePath, "");
+		}
+
+		await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
+			// Delete all keys from the frontmatter
+			for (const key in frontmatter) {
+				delete frontmatter[key];
+			}
+
+			// For each handle in the baseflow, add the to and entered properties to the frontmatter
+			for (const handle of this.baseflow.getAllHandles()) {
+				frontmatter[handle.getToPropertyName()] = false;
+				frontmatter[handle.getEnteredPropertyName()] =
+					new Date().toISOString();
+			}
+		});
+	}
+
 	handleNoteUpdate(file: TFile) {
 		this.app.fileManager.processFrontMatter(file, (frontmatter) => {
-			processFrontmatterFn(frontmatter, this);
+			processFrontmatterFn(
+				this.app,
+				frontmatter,
+				this.baseflow,
+				file.path
+			);
 		});
 	}
 

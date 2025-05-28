@@ -1,91 +1,74 @@
-import BaseflowPlugin from "main";
+import { App } from "obsidian";
+import { Baseflow, BaseHandleIdentifierType } from "./baseflow";
 
 export function processFrontmatterFn(
+	app: App,
 	frontmatter: Record<string, unknown>,
-	plugin: BaseflowPlugin
+	baseflow: Baseflow,
+	filePath: string
 ): void {
-	let hasPropertyListeningFor = false;
-	let propertyName = "";
-
-	console.log("Frontmatter", frontmatter);
-
-	for (const property of plugin.activePropertiesToListenFor) {
-		const value = frontmatter[property];
-
-		if (value === true) {
-			hasPropertyListeningFor = true;
-			propertyName = property;
-			break;
-		}
-	}
-
-	if (!hasPropertyListeningFor) return;
-
-	console.log(propertyName, "is true");
-
-	const vaultFlow = plugin.vaultFlow;
-
-	const enteringBaseName = `${propertyName}.base`;
-
-	// Find the key that ends with "propertyName.base"
-	const basePath = Object.keys(vaultFlow).find((key) =>
-		key.endsWith(enteringBaseName)
+	// Return if none of the keys end with ".baseflow"
+	const hasBaseflowKey = Object.keys(frontmatter).some((key) =>
+		key.endsWith(".baseflow")
 	);
 
-	if (!basePath) return;
-
-	const baseFile = plugin.app.vault.getFileByPath(basePath);
-
-	if (!baseFile) return;
-
-	const link = `[[${enteringBaseName}]]`;
-
-	if (frontmatter.baseflow) {
-		if (Array.isArray(frontmatter.baseflow)) {
-			const currentLinks = frontmatter.baseflow;
-
-			const pathsToRemove: string[] = [];
-
-			for (const [path, data] of Object.entries(plugin.vaultFlow)) {
-				// Remove all links which have the basePath as a child
-				if (data.childPaths.includes(basePath)) {
-					pathsToRemove.push(path);
-					console.log("removing", path);
-				}
-			}
-
-			const linksToRemove = pathsToRemove.map((path) => {
-				return `[[${path.split("/").pop()}]]`;
-			});
-
-			// Filter out the links to remove
-			const newLinks: Set<string> = new Set(
-				currentLinks.filter((link) => !linksToRemove.includes(link))
-			);
-
-			newLinks.add(link);
-
-			frontmatter.baseflow = [...newLinks];
-
-			// Delete the "entered" property for all removed links
-			for (const path of pathsToRemove) {
-				delete frontmatter[
-					`entered-${path.split("/").pop()?.split(".")[0]}`
-				];
-			}
-		} else {
-			frontmatter.baseflow = [link];
-		}
-	} else {
-		frontmatter.baseflow = [link];
+	if (!hasBaseflowKey) {
+		return;
 	}
 
-	// Add the entered property
-	frontmatter[`entered-${enteringBaseName.split(".")[0]}`] =
-		new Date().toISOString();
+	// Find a key that ends with ".baseflow" and whose value is "true"
+	const baseflowKey = Object.keys(frontmatter).find(
+		(key) => key.endsWith(".baseflow") && frontmatter[key] === true
+	);
 
-	// Now remove all properties matching the activePropertiesToListenFor
-	for (const property of plugin.activePropertiesToListenFor) {
+	if (!baseflowKey) {
+		return;
+	}
+
+	// Delete the key from the frontmatter
+	delete frontmatter[baseflowKey];
+
+	// Get handle
+	const baseHandle = baseflow.getHandleFromIdentifier(
+		baseflowKey,
+		BaseHandleIdentifierType.TO_PROPERTY,
+		filePath
+	);
+
+	if (!baseHandle) {
+		return;
+	}
+
+	const parents = baseHandle.getParents();
+	const parentLinks = parents.map((p) => p.getLink(filePath, app));
+
+	let currentBaseflowArray = frontmatter["baseflow"] as string[];
+
+	if (currentBaseflowArray == undefined || currentBaseflowArray.length == 0) {
+		currentBaseflowArray = [];
+	}
+
+	const currentBaseflowSet = new Set(currentBaseflowArray);
+
+	// Filter out parentLinks from currentBaseflowArray
+	for (const link of parentLinks) {
+		currentBaseflowSet.delete(link);
+	}
+
+	// Add the link for the baseHandle to the currentBaseflowSet
+	currentBaseflowSet.add(baseHandle.getLink(filePath, app));
+
+	frontmatter["baseflow"] = Array.from(currentBaseflowSet);
+
+	const parentEnteredProperties = parents.map((p) =>
+		p.getEnteredPropertyName()
+	);
+
+	// Delete all parentEnteredProperties from the frontmatter
+	parentEnteredProperties.forEach((property) => {
 		delete frontmatter[property];
-	}
+	});
+
+	// Add the entered property for the baseHandle to the frontmatter
+	frontmatter[baseHandle.getEnteredPropertyName()] = new Date().toISOString();
 }
