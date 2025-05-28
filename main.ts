@@ -1,15 +1,18 @@
-import { Plugin, TFile, stringifyYaml } from "obsidian";
+import { Plugin, TFile } from "obsidian";
+import { Baseflow } from "src/baseflow";
 import { processFrontmatterFn } from "src/createProcessFrontmatterFn";
 import { handleCanvasUpdate } from "src/handleCanvasUpdate";
-import { BaseflowSettings, Baseflow, DEFAULT_SETTINGS } from "src/models";
+import { BaseflowSettings, DEFAULT_SETTINGS, BaseflowJson } from "src/models";
 import { rebuildVaultFlow } from "src/rebuildVaultFlow";
 
 export default class BaseflowPlugin extends Plugin {
 	settings: BaseflowSettings;
 	loaded = false;
-	canvasFlows: Record<string, Baseflow> = {};
-	vaultFlow: Baseflow = {};
+	canvasFlows: Record<string, BaseflowJson> = {};
+	vaultFlowJson: BaseflowJson = {};
+	baseflow: Baseflow = new Baseflow(this.app);
 	activePropertiesToListenFor: string[] = [];
+	templateFilePath = "Baseflow Template.md";
 
 	async onload() {
 		await this.loadSettings();
@@ -35,7 +38,11 @@ export default class BaseflowPlugin extends Plugin {
 				);
 
 				if (hasChanges) {
-					await rebuildVaultFlow(this);
+					this.vaultFlowJson = await rebuildVaultFlow(
+						this.vaultFlowJson,
+						this.canvasFlows,
+						this.baseflow
+					);
 				}
 			})
 		);
@@ -46,7 +53,11 @@ export default class BaseflowPlugin extends Plugin {
 				if (file.extension !== "canvas") return;
 				delete this.canvasFlows[file.path];
 
-				await rebuildVaultFlow(this);
+				this.vaultFlowJson = await rebuildVaultFlow(
+					this.vaultFlowJson,
+					this.canvasFlows,
+					this.baseflow
+				);
 			})
 		);
 
@@ -60,7 +71,11 @@ export default class BaseflowPlugin extends Plugin {
 					this.canvasFlows[file.path] = oldCanvas;
 					delete this.canvasFlows[oldPath];
 
-					await rebuildVaultFlow(this);
+					this.vaultFlowJson = await rebuildVaultFlow(
+						this.vaultFlowJson,
+						this.canvasFlows,
+						this.baseflow
+					);
 				}
 			})
 		);
@@ -90,40 +105,17 @@ export default class BaseflowPlugin extends Plugin {
 			await handleCanvasUpdate(this.app, canvas, this.canvasFlows);
 		}
 
-		await rebuildVaultFlow(this);
+		this.vaultFlowJson = await rebuildVaultFlow(
+			this.vaultFlowJson,
+			this.canvasFlows,
+			this.baseflow
+		);
 
 		for (const note of noteFiles) {
 			this.handleNoteUpdate(note);
 		}
 
 		this.loaded = true;
-	}
-
-	async writeTemplateFile() {
-		const file = this.app.vault.getFileByPath("Baseflow Template.md");
-		if (!file) {
-			await this.app.vault.create(
-				"Baseflow Template.md",
-				this.getTemplateFileContent()
-			);
-		} else {
-			await this.app.vault.modify(file, this.getTemplateFileContent());
-		}
-	}
-
-	getTemplateFileContent(): string {
-		let content = "---\n";
-
-		for (const [key, value] of Object.entries(this.vaultFlow)) {
-			const name = key.split("/").pop()?.split(".")[0];
-			if (!name) continue;
-			if (!value.hasParent) continue;
-			content += `${stringifyYaml({
-				[name]: false,
-			})}\n`;
-		}
-		content += "---\n";
-		return content;
 	}
 
 	handleNoteUpdate(file: TFile) {

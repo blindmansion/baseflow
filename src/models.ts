@@ -6,9 +6,4 @@ export const DEFAULT_SETTINGS: BaseflowSettings = {
 	basePath: "Baseflow",
 };
 
-export interface BaseflowNodeData {
-	hasParent: boolean;
-	childPaths: string[];
-}
-
-export type Baseflow = Record<string, BaseflowNodeData>;
+export type BaseflowJson = Record<string, Record<string, true>>;

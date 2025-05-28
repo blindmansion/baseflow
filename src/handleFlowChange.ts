@@ -80,6 +80,42 @@ async function handleBaseAdd(change: IChange, baseFile: TFile, yamlData: any) {
 			uniquePush(filters.and, baseFilter);
 		}
 	}
+
+	// sort:
+	// - column: property.entered-Untitled
+	// 	direction: DESC
+
+	if (!view.sort) {
+		view.sort = [
+			{
+				column: `property.entered-${baseFile.basename}`,
+				direction: "ASC",
+			},
+		];
+	} else {
+		// Wasn't working cause of object reference
+		// uniquePush(view.sort, {
+		// 	column: `property.entered-${baseFile.basename}`,
+		// 	direction: "ASC",
+		// });
+		// Check if there's an element with the same column
+		const existingSort = view.sort.find(
+			(sort: any) =>
+				sort.column === `property.entered-${baseFile.basename}`
+		);
+		if (!existingSort) {
+			view.sort.push({
+				column: `property.entered-${baseFile.basename}`,
+				direction: "ASC",
+			});
+		}
+	}
+
+	if (!view.order) {
+		view.order = [`entered-${baseFile.basename}`];
+	} else {
+		uniquePush(view.order, `entered-${baseFile.basename}`);
+	}
 }
 
 async function handleBaseRemove(
@@ -192,6 +228,42 @@ async function handleBaseUpdate(
 						} else {
 							uniquePush(filters.and, baseFilter);
 						}
+					}
+
+					const view = yamlData.views?.[0];
+
+					if (!view) {
+						yamlData.views = [
+							{
+								sort: [
+									{
+										column: `property.entered-${baseFile.basename}`,
+										direction: "ASC",
+									},
+								],
+							},
+						];
+					} else {
+						const sort = view.sort;
+						if (!sort) {
+							view.sort = [
+								{
+									column: `property.entered-${baseFile.basename}`,
+									direction: "ASC",
+								},
+							];
+						} else {
+							uniquePush(sort, {
+								column: `property.entered-${baseFile.basename}`,
+								direction: "ASC",
+							});
+						}
+					}
+
+					if (!view.order) {
+						view.order = [`entered-${baseFile.basename}`];
+					} else {
+						uniquePush(view.order, `entered-${baseFile.basename}`);
 					}
 				}
 				break;

@@ -25,11 +25,11 @@ export function processFrontmatterFn(
 
 	const vaultFlow = plugin.vaultFlow;
 
-	const baseName = `${propertyName}.base`;
+	const enteringBaseName = `${propertyName}.base`;
 
 	// Find the key that ends with "propertyName.base"
 	const basePath = Object.keys(vaultFlow).find((key) =>
-		key.endsWith(baseName)
+		key.endsWith(enteringBaseName)
 	);
 
 	if (!basePath) return;
@@ -38,13 +38,7 @@ export function processFrontmatterFn(
 
 	if (!baseFile) return;
 
-	const baseData = vaultFlow[basePath];
-
-	console.log(baseData, "is the base");
-
-	console.log(basePath, "is the base path");
-
-	const link = `[[${baseName}]]`;
+	const link = `[[${enteringBaseName}]]`;
 
 	if (frontmatter.baseflow) {
 		if (Array.isArray(frontmatter.baseflow)) {
@@ -72,12 +66,23 @@ export function processFrontmatterFn(
 			newLinks.add(link);
 
 			frontmatter.baseflow = [...newLinks];
+
+			// Delete the "entered" property for all removed links
+			for (const path of pathsToRemove) {
+				delete frontmatter[
+					`entered-${path.split("/").pop()?.split(".")[0]}`
+				];
+			}
 		} else {
 			frontmatter.baseflow = [link];
 		}
 	} else {
 		frontmatter.baseflow = [link];
 	}
+
+	// Add the entered property
+	frontmatter[`entered-${enteringBaseName.split(".")[0]}`] =
+		new Date().toISOString();
 
 	// Now remove all properties matching the activePropertiesToListenFor
 	for (const property of plugin.activePropertiesToListenFor) {

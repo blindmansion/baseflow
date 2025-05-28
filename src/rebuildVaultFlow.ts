@@ -1,47 +1,53 @@
 import { diff } from "json-diff-ts";
 import BaseflowPlugin from "main";
-import { getChildNamePropertiesFromPaths, uniquePush } from "./util";
-import { handleFlowChanges } from "./handleFlowChange";
+import { getChildNamePropertiesFromPaths } from "./util";
+import { BaseflowJson } from "./models";
+import { Baseflow } from "./baseflow";
 
-export async function rebuildVaultFlow(plugin: BaseflowPlugin): Promise<void> {
-	const previousVaultFlow = plugin.vaultFlow;
-	plugin.vaultFlow = {};
+export async function rebuildVaultFlow(
+	vaultFlowJson: BaseflowJson,
+	canvasFlows: Record<string, BaseflowJson>,
+	baseflow: Baseflow
+): Promise<BaseflowJson> {
+	// Log out current vault flow
+	console.log("current vault flow", JSON.stringify(vaultFlowJson, null, 2));
 
-	for (const canvasFlow of Object.values(plugin.canvasFlows)) {
-		for (const [path, node] of Object.entries(canvasFlow)) {
-			const existingNode = plugin.vaultFlow[path];
+	const newVaultFlowJson: BaseflowJson = {};
 
-			if (existingNode) {
-				existingNode.hasParent =
-					node.hasParent || existingNode.hasParent;
+	for (const canvasFlow of Object.values(canvasFlows)) {
+		for (const [path, childPaths] of Object.entries(canvasFlow)) {
+			const existingChildPaths = newVaultFlowJson[path];
 
-				for (const childPath of node.childPaths) {
-					uniquePush(existingNode.childPaths, childPath);
+			if (existingChildPaths) {
+				// Add each child path to the existing Record<string, true>
+				for (const childPath of Object.keys(childPaths)) {
+					existingChildPaths[childPath] = true;
 				}
 			} else {
-				plugin.vaultFlow[path] = {
-					hasParent: node.hasParent,
-					childPaths: [...node.childPaths],
-				};
+				// Create new Record<string, true> from the childPaths
+				newVaultFlowJson[path] = { ...childPaths };
 			}
 		}
 	}
 
-	const embeddedObjKeys = new Map();
-	embeddedObjKeys.set(/\.childPaths$/, "$value");
+	const changes = diff(vaultFlowJson, newVaultFlowJson);
 
-	const changes = diff(previousVaultFlow, plugin.vaultFlow, {
-		embeddedObjKeys,
-	});
+	// Log out changes
+	console.log("changes", JSON.stringify(changes, null, 2));
 
-	await handleFlowChanges(plugin, changes);
+	// Log out new vault flow
+	console.log("new vault flow", JSON.stringify(newVaultFlowJson, null, 2));
 
-	updateActivePropertiesToListenFor(plugin);
+	baseflow.applyChanges(changes);
+
+	baseflow.log();
+
+	return newVaultFlowJson;
 }
 
 function updateActivePropertiesToListenFor(plugin: BaseflowPlugin) {
-	const allChildPaths = Object.values(plugin.vaultFlow).flatMap(
-		(node) => node.childPaths
+	const allChildPaths = Object.values(plugin.vaultFlowJson).flatMap(
+		(childPaths) => Object.keys(childPaths)
 	);
 
 	const activePropertiesToListenFor =
