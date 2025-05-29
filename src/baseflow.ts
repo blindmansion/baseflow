@@ -1,6 +1,6 @@
 import { IChange } from "json-diff-ts";
 import { BaseHandle } from "./baseHandle";
-import { App } from "obsidian";
+import { App, TFile } from "obsidian";
 
 export enum BaseHandleIdentifierType {
 	PATH = "path",
@@ -144,6 +144,68 @@ export class Baseflow {
 
 		for (const handle of handlesToDelete) {
 			this.handles.delete(handle.getPath());
+		}
+	}
+
+	updateOldestFiles(basesToUpdate: BaseHandle[]) {
+		const oldest: Map<
+			string,
+			{
+				handle: BaseHandle;
+				file: TFile | null;
+				enteredAt: number;
+			}
+		> = new Map();
+
+		for (const handle of basesToUpdate) {
+			oldest.set(handle.getLink(), {
+				handle,
+				file: null,
+				enteredAt: Date.now(),
+			});
+		}
+
+		for (const file of this.app.vault.getMarkdownFiles()) {
+			const cache = this.app.metadataCache.getFileCache(file);
+			if (!cache) {
+				continue;
+			}
+
+			const frontmatter = cache.frontmatter;
+			if (!frontmatter) {
+				continue;
+			}
+
+			const baseflow = frontmatter["baseflow"] as string[];
+			if (!baseflow) {
+				continue;
+			}
+
+			for (const link of baseflow) {
+				const oldestEntry = oldest.get(link);
+				if (oldestEntry) {
+					const enteredAt = frontmatter[
+						oldestEntry.handle.getEnteredPropertyName()
+					] as string;
+					const enteredAtNumber = Date.parse(enteredAt);
+					if (enteredAtNumber < oldestEntry.enteredAt) {
+						oldest.set(link, {
+							handle: oldestEntry.handle,
+							file,
+							enteredAt: enteredAtNumber,
+						});
+					}
+				}
+			}
+		}
+
+		for (const [link, oldestEntry] of oldest) {
+			if (oldestEntry.file) {
+				oldestEntry.handle.setOldestFile(
+					oldestEntry.file,
+					oldestEntry.enteredAt
+				);
+			}
 		}
 	}
 

@@ -6,12 +6,17 @@ export class BaseHandle {
 	private children: Set<BaseHandle>;
 	private parents: Set<BaseHandle>;
 	private needsUpdate: boolean;
+	private oldestFile: {
+		file: TFile;
+		enteredAt: number;
+	} | null;
 
 	constructor(file: TFile) {
 		this.file = file;
 		this.children = new Set();
 		this.parents = new Set();
 		this.needsUpdate = true;
+		this.oldestFile = null;
 	}
 
 	async updateYaml(app: App) {
@@ -27,14 +32,13 @@ export class BaseHandle {
 			yaml = parseYaml(content);
 		}
 
-		console.log("yaml", JSON.stringify(yaml, null, 2));
-
+		BaseYaml.clearFilters(yaml);
 		if (this.parents.size > 0) {
 			BaseYaml.addNonSourceNodeFilter(yaml, this.getFilterString());
 		} else {
 			BaseYaml.setSourceNodeFilters(
 				yaml,
-				this.getChildren().map((child) => child.getFilterString())
+				this.getDescendants().map((child) => child.getFilterString())
 			);
 		}
 
@@ -90,12 +94,50 @@ export class BaseHandle {
 		child.addParent(this);
 		this.children.add(child);
 		this.needsUpdate = true;
+		this.descendantUpdateNeeded(new Set());
 	}
 
 	removeChild(child: BaseHandle) {
 		child.removeParent(this);
 		this.children.delete(child);
 		this.needsUpdate = true;
+		this.descendantUpdateNeeded(new Set());
+	}
+
+	descendantUpdateNeeded(processed: Set<BaseHandle>) {
+		if (processed.has(this)) {
+			return;
+		}
+		processed.add(this);
+
+		for (const parent of this.parents) {
+			parent.descendantUpdateNeeded(processed);
+		}
+
+		// Only source nodes need to update their yaml when their descendants change
+		if (this.parents.size === 0) {
+			this.needsUpdate = true;
+		}
+	}
+
+	getDescendants(processed?: Set<BaseHandle>): BaseHandle[] {
+		if (!processed) {
+			processed = new Set();
+		}
+
+		if (processed.has(this)) {
+			return [];
+		}
+		processed.add(this);
+
+		const descendants = new Set<BaseHandle>();
+		for (const child of this.children) {
+			descendants.add(child);
+			for (const descendant of child.getDescendants(processed)) {
+				descendants.add(descendant);
+			}
+		}
+		return Array.from(descendants);
 	}
 
 	private addParent(parent: BaseHandle) {
@@ -111,6 +153,14 @@ export class BaseHandle {
 		this.needsUpdate = true;
 	}
 
+	setOldestFile(file: TFile, enteredAt: number) {
+		console.log("setOldestFile", this.getBasename(), file.basename);
+		this.oldestFile = {
+			file,
+			enteredAt,
+		};
+	}
+
 	getToPropertyName(): string {
 		return `to-${this.file.basename}.baseflow`;
 	}
@@ -119,7 +169,7 @@ export class BaseHandle {
 		return `entered-${this.file.basename}.baseflow`;
 	}
 
-	getLink(sourcepath: string, app: App): string {
+	getLink(): string {
 		// return app.fileManager.generateMarkdownLink(this.file, sourcepath);
 		return `[[${this.file.name}]]`;
 	}

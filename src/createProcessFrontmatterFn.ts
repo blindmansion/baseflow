@@ -1,11 +1,13 @@
 import { App } from "obsidian";
 import { Baseflow, BaseHandleIdentifierType } from "./baseflow";
+import { BaseHandle } from "./baseHandle";
 
 export function processFrontmatterFn(
 	app: App,
 	frontmatter: Record<string, unknown>,
 	baseflow: Baseflow,
-	filePath: string
+	filePath: string,
+	setBasesToUpdateFn: (bases: BaseHandle[]) => void
 ): void {
 	// Return if none of the keys end with ".baseflow"
 	const hasBaseflowKey = Object.keys(frontmatter).some((key) =>
@@ -40,7 +42,7 @@ export function processFrontmatterFn(
 	}
 
 	const parents = baseHandle.getParents();
-	const parentLinks = parents.map((p) => p.getLink(filePath, app));
+	const parentLinks = parents.map((p) => p.getLink());
 
 	let currentBaseflowArray = frontmatter["baseflow"] as string[];
 
@@ -56,7 +58,7 @@ export function processFrontmatterFn(
 	}
 
 	// Add the link for the baseHandle to the currentBaseflowSet
-	currentBaseflowSet.add(baseHandle.getLink(filePath, app));
+	currentBaseflowSet.add(baseHandle.getLink());
 
 	frontmatter["baseflow"] = Array.from(currentBaseflowSet);
 
@@ -71,4 +73,6 @@ export function processFrontmatterFn(
 
 	// Add the entered property for the baseHandle to the frontmatter
 	frontmatter[baseHandle.getEnteredPropertyName()] = new Date().toISOString();
+
+	setBasesToUpdateFn([baseHandle, ...parents]);
 }

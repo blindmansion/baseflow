@@ -1,6 +1,8 @@
 import { Plugin, TFile } from "obsidian";
 import { Baseflow } from "src/baseflow";
+import { BaseHandle } from "src/baseHandle";
 import { processFrontmatterFn } from "src/createProcessFrontmatterFn";
+import { generateRandomFiles } from "src/generateRandomFiles";
 import { handleCanvasUpdate } from "src/handleCanvasUpdate";
 import { BaseflowSettings, DEFAULT_SETTINGS, BaseflowJson } from "src/models";
 import { rebuildVaultFlow } from "src/rebuildVaultFlow";
@@ -22,8 +24,8 @@ export default class BaseflowPlugin extends Plugin {
 		});
 
 		this.registerEvent(
-			this.app.metadataCache.on("changed", (file, data, cache) => {
-				this.handleNoteUpdate(file);
+			this.app.metadataCache.on("changed", async (file, data, cache) => {
+				await this.handleNoteUpdate(file);
 			})
 		);
 
@@ -107,6 +109,42 @@ export default class BaseflowPlugin extends Plugin {
 				}
 			},
 		});
+
+		this.addCommand({
+			id: "generate-random-files",
+			name: "Generate random files",
+			callback: async () => {
+				await generateRandomFiles(this.app.vault, 1000);
+			},
+		});
+
+		this.addCommand({
+			id: "test-all-file-sweep",
+			name: "Test all file sweep",
+			callback: async () => {
+				const start = performance.now();
+				for (const file of this.app.vault.getFiles()) {
+					if (!(file instanceof TFile)) continue;
+					if (file.extension !== "md") continue;
+					const cache = this.app.metadataCache.getFileCache(file);
+					if (!cache) console.log("no cache");
+					if (cache?.frontmatter) {
+						for (const key in cache.frontmatter) {
+							if (
+								key.endsWith(".baseflow") ||
+								key === "baseflow"
+							) {
+								console.log(key, cache.frontmatter[key]);
+							}
+						}
+					} else {
+						console.log("no frontmatter");
+					}
+				}
+				const end = performance.now();
+				console.log(`Time taken: ${end - start}ms`);
+			},
+		});
 	}
 
 	async onLayoutReadyCallback() {
@@ -136,8 +174,10 @@ export default class BaseflowPlugin extends Plugin {
 		await this.updateBaseflow();
 
 		for (const note of noteFiles) {
-			this.handleNoteUpdate(note);
+			await this.handleNoteUpdate(note);
 		}
+
+		this.baseflow.updateOldestFiles(this.baseflow.getAllHandles());
 
 		this.loaded = true;
 	}
@@ -176,15 +216,22 @@ export default class BaseflowPlugin extends Plugin {
 		});
 	}
 
-	handleNoteUpdate(file: TFile) {
-		this.app.fileManager.processFrontMatter(file, (frontmatter) => {
+	async handleNoteUpdate(file: TFile) {
+		const basesToUpdate: BaseHandle[] = [];
+
+		await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
 			processFrontmatterFn(
 				this.app,
 				frontmatter,
 				this.baseflow,
-				file.path
+				file.path,
+				(bases) => {
+					basesToUpdate.push(...bases);
+				}
 			);
 		});
+
+		this.baseflow.updateOldestFiles(basesToUpdate);
 	}
 
 	onunload() {}
