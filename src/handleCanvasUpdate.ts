@@ -16,11 +16,32 @@ export async function handleCanvasUpdate(
 	}
 
 	// Extract base file nodes from canvas
-	const baseCanvasNodes = new Map<string, string>(); // nodeId -> filePath
+	const baseCanvasNodes = new Map<
+		string,
+		{
+			content: string;
+			isBase: boolean;
+		}
+	>();
 	if (json.nodes) {
 		for (const node of json.nodes) {
-			if (node.type === "file" && node.file?.endsWith(".base")) {
-				baseCanvasNodes.set(node.id, node.file);
+			if (node.type === "file") {
+				if (node.file?.endsWith(".base")) {
+					baseCanvasNodes.set(node.id, {
+						content: node.file,
+						isBase: true,
+					});
+				} else {
+					baseCanvasNodes.set(node.id, {
+						content: node.file,
+						isBase: false,
+					});
+				}
+			} else if (node.type === "text") {
+				baseCanvasNodes.set(node.id, {
+					content: node.text,
+					isBase: false,
+				});
 			}
 		}
 	}
@@ -29,25 +50,31 @@ export async function handleCanvasUpdate(
 	const newCanvasFlow: BaseflowJson = {};
 	if (baseCanvasNodes.size > 0 && json.edges) {
 		for (const edge of json.edges) {
-			const sourcePath = baseCanvasNodes.get(edge.fromNode);
-			const targetPath = baseCanvasNodes.get(edge.toNode);
+			const sourceData = baseCanvasNodes.get(edge.fromNode);
+			const targetData = baseCanvasNodes.get(edge.toNode);
 
-			// Skip if either node isn't a base file or if it's a self-reference
-			if (!sourcePath || !targetPath || sourcePath === targetPath) {
+			if (!sourceData?.isBase) {
 				continue;
 			}
 
+			if (!targetData) {
+				continue;
+			}
+
+			const sourceContent = sourceData.content;
+			const targetContent = targetData?.content;
+
 			// Initialize source path if it doesn't exist
-			if (!newCanvasFlow[sourcePath]) {
-				newCanvasFlow[sourcePath] = {};
+			if (!newCanvasFlow[sourceContent]) {
+				newCanvasFlow[sourceContent] = {};
 			}
 
 			// Add target as child (Set-like behavior with Record<string, true>)
-			newCanvasFlow[sourcePath][targetPath] = true;
+			newCanvasFlow[sourceContent][targetContent] = true;
 
 			// If child path doesn't exist, add it
-			if (!newCanvasFlow[targetPath]) {
-				newCanvasFlow[targetPath] = {};
+			if (!newCanvasFlow[targetContent]) {
+				newCanvasFlow[targetContent] = {};
 			}
 		}
 	}
