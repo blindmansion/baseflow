@@ -1,6 +1,6 @@
 import { Plugin, TFile } from "obsidian";
 import { Baseflow } from "src/baseflow";
-import { BaseHandle } from "src/baseHandle";
+import { BaseNode } from "src/baseNode";
 import { processFrontmatterFn } from "src/createProcessFrontmatterFn";
 import { generateRandomFiles } from "src/generateRandomFiles";
 import { handleCanvasUpdate } from "src/handleCanvasUpdate";
@@ -177,8 +177,6 @@ export default class BaseflowPlugin extends Plugin {
 			await this.handleNoteUpdate(note);
 		}
 
-		this.baseflow.updateOldestFiles(this.baseflow.getAllHandles());
-
 		this.loaded = true;
 	}
 
@@ -195,6 +193,7 @@ export default class BaseflowPlugin extends Plugin {
 	}
 
 	async updateTemplateFile() {
+		console.log("Updating template file");
 		let file = this.app.vault.getFileByPath(this.templateFilePath);
 
 		if (!file) {
@@ -208,30 +207,35 @@ export default class BaseflowPlugin extends Plugin {
 			}
 
 			// For each handle in the baseflow, add the to and entered properties to the frontmatter
-			for (const handle of this.baseflow.getAllHandles()) {
-				frontmatter[handle.getToPropertyName()] = false;
-				frontmatter[handle.getEnteredPropertyName()] =
-					new Date().toISOString();
+			for (const node of this.baseflow.getAllNodes()) {
+				frontmatter[node.getToPropertyName()] = false;
+
+				if (node instanceof BaseNode) {
+					frontmatter[node.getEnteredPropertyName()] =
+						new Date().toISOString();
+				}
 			}
 		});
 	}
 
 	async handleNoteUpdate(file: TFile) {
-		const basesToUpdate: BaseHandle[] = [];
+		let moveToFolder: string | null = null;
 
 		await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
-			processFrontmatterFn(
+			moveToFolder = processFrontmatterFn(
 				this.app,
 				frontmatter,
 				this.baseflow,
-				file.path,
-				(bases) => {
-					basesToUpdate.push(...bases);
-				}
+				file
 			);
 		});
 
-		this.baseflow.updateOldestFiles(basesToUpdate);
+		if (moveToFolder !== null) {
+			await this.app.fileManager.renameFile(
+				file,
+				`${moveToFolder}/${file.name}`
+			);
+		}
 	}
 
 	onunload() {}

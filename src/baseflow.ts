@@ -1,6 +1,9 @@
 import { IChange } from "json-diff-ts";
-import { BaseHandle } from "./baseHandle";
-import { App, TFile } from "obsidian";
+import { App, TFile, TFolder } from "obsidian";
+import { BaseflowNode } from "./baseflowNode";
+import { BaseNode } from "./baseNode";
+import { TagNode } from "./tagNode";
+import { FolderNode } from "./folderNode";
 
 export enum BaseHandleIdentifierType {
 	PATH = "path",
@@ -12,47 +15,69 @@ export enum BaseHandleIdentifierType {
 
 export class Baseflow {
 	// Path -> BaseHandle
-	private handles: Map<string, BaseHandle>;
+	private nodes: Map<string, BaseflowNode>;
 	private app: App;
 
 	constructor(app: App) {
 		this.app = app;
-		this.handles = new Map();
+		this.nodes = new Map();
 	}
 
-	addBase(path: string): BaseHandle {
-		let handle = this.handles.get(path);
-		if (handle) {
-			return handle;
+	addNode(content: string): BaseflowNode | null {
+		let node = this.nodes.get(content);
+		if (node) {
+			return node;
 		}
-		const file = this.app.vault.getFileByPath(path);
-		if (!file) {
-			throw new Error(`File not found: ${path}`);
+
+		if (content.endsWith(".base")) {
+			const file = this.app.vault.getFileByPath(content);
+			if (!file) {
+				throw new Error(`File not found: ${content}`);
+			}
+			node = new BaseNode(file);
+		} else if (content.startsWith("#")) {
+			node = new TagNode(content);
+		} else if (content.startsWith("/")) {
+			// Remove the leading /
+			const folder = this.app.vault.getAbstractFileByPath(
+				content.replace(/^\//, "")
+			);
+			if (!folder) {
+				return null;
+			}
+			if (folder instanceof TFile) {
+				return null;
+			}
+			node = new FolderNode(folder as TFolder);
+		} else if (content === "" || content.endsWith(".md")) {
+			return null;
+		} else {
+			return null;
 		}
-		handle = new BaseHandle(file);
-		this.handles.set(path, handle);
-		return handle;
+
+		this.nodes.set(content, node);
+		return node;
 	}
 
-	private getHandleFromPath(path: string): BaseHandle | undefined {
-		return this.handles.get(path);
+	private getNodeFromContent(content: string): BaseflowNode | undefined {
+		return this.nodes.get(content);
 	}
 
-	getHandleFromIdentifier(
+	getNodeFromIdentifier(
 		identifier: string,
 		identifierType: BaseHandleIdentifierType,
 		sourcepath?: string
-	): BaseHandle | undefined {
+	): BaseflowNode | undefined {
 		switch (identifierType) {
 			case BaseHandleIdentifierType.PATH:
-				return this.getHandleFromPath(identifier);
+				return this.getNodeFromContent(identifier);
 			case BaseHandleIdentifierType.ENTERED_PROPERTY: {
 				if (!sourcepath) {
 					throw new Error(
 						`Sourcepath is required for entered property`
 					);
 				}
-				return this.getHandleFromPath(
+				return this.getNodeFromContent(
 					this.getPathFromEnteredProperty(identifier, sourcepath)
 				);
 			}
@@ -60,21 +85,34 @@ export class Baseflow {
 				if (!sourcepath) {
 					throw new Error(`Sourcepath is required for to property`);
 				}
-				return this.getHandleFromPath(
+				if (identifier.startsWith("tag-")) {
+					return this.getNodeFromContent(
+						`#${identifier
+							.replace("tag-", "")
+							.replace(".baseflow", "")}`
+					);
+				} else if (identifier.startsWith("folder-")) {
+					return this.getNodeFromContent(
+						`/${identifier
+							.replace("folder-", "")
+							.replace(".baseflow", "")}`
+					);
+				}
+				return this.getNodeFromContent(
 					this.getPathFromToProperty(identifier, sourcepath)
 				);
 			case BaseHandleIdentifierType.BASENAME:
 				if (!sourcepath) {
 					throw new Error(`Sourcepath is required for basename`);
 				}
-				return this.getHandleFromPath(
+				return this.getNodeFromContent(
 					this.getPathFromBasename(identifier, sourcepath)
 				);
 			case BaseHandleIdentifierType.FILENAME:
 				if (!sourcepath) {
 					throw new Error(`Sourcepath is required for filename`);
 				}
-				return this.getHandleFromPath(
+				return this.getNodeFromContent(
 					this.getPathFromFilename(identifier, sourcepath)
 				);
 			default:
@@ -82,29 +120,34 @@ export class Baseflow {
 		}
 	}
 
-	getAllHandles(): BaseHandle[] {
-		return Array.from(this.handles.values());
+	getAllNodes(): BaseflowNode[] {
+		return Array.from(this.nodes.values());
 	}
 
 	async applyChanges(changeSet: IChange[]) {
-		const handlesToDelete: Set<BaseHandle> = new Set();
+		const nodesToDelete: Set<BaseflowNode> = new Set();
 
 		for (const change of changeSet) {
 			switch (change.type) {
 				case "ADD": {
-					const newHandle = this.addBase(change.key);
-					const childPaths = change.value as Record<string, true>;
-					for (const childPath of Object.keys(childPaths)) {
-						const childHandle = this.addBase(childPath);
-						newHandle.addChild(childHandle);
+					const newNode = this.addNode(change.key);
+					if (!newNode) {
+						continue;
+					}
+					const childContents = change.value as Record<string, true>;
+					for (const childContent of Object.keys(childContents)) {
+						const childNode = this.addNode(childContent);
+						if (childNode) {
+							newNode.addChild(childNode);
+						}
 					}
 					break;
 				}
 				case "REMOVE": {
-					const handle = this.handles.get(change.key);
-					if (handle) {
-						handle.remove();
-						handlesToDelete.add(handle);
+					const node = this.nodes.get(change.key);
+					if (node) {
+						node.remove();
+						nodesToDelete.add(node);
 					}
 					break;
 				}
@@ -112,20 +155,20 @@ export class Baseflow {
 					if (!change.changes) {
 						throw new Error(`No changes found for ${change.key}`);
 					}
-					const handle = this.getHandleFromPath(change.key);
-					if (!handle) {
-						throw new Error(`Handle not found for ${change.key}`);
+					const node = this.nodes.get(change.key);
+					if (!node) {
+						throw new Error(`Node not found for ${change.key}`);
 					}
 					for (const childChange of change.changes) {
 						if (childChange.type === "ADD") {
-							const childHandle = this.addBase(childChange.key);
-							handle.addChild(childHandle);
+							const childNode = this.addNode(childChange.key);
+							if (childNode) {
+								node.addChild(childNode);
+							}
 						} else if (childChange.type === "REMOVE") {
-							const childHandle = this.handles.get(
-								childChange.key
-							);
-							if (childHandle) {
-								handle.removeChild(childHandle);
+							const childNode = this.nodes.get(childChange.key);
+							if (childNode) {
+								node.removeChild(childNode);
 							}
 						} else {
 							throw new Error(
@@ -139,79 +182,17 @@ export class Baseflow {
 		}
 
 		await Promise.all(
-			this.getAllHandles().map((handle) => handle.updateYaml(this.app))
+			this.getAllNodes().map((node) => node.update(this.app))
 		);
 
-		for (const handle of handlesToDelete) {
-			this.handles.delete(handle.getPath());
-		}
-	}
-
-	updateOldestFiles(basesToUpdate: BaseHandle[]) {
-		const oldest: Map<
-			string,
-			{
-				handle: BaseHandle;
-				file: TFile | null;
-				enteredAt: number;
-			}
-		> = new Map();
-
-		for (const handle of basesToUpdate) {
-			oldest.set(handle.getLink(), {
-				handle,
-				file: null,
-				enteredAt: Date.now(),
-			});
-		}
-
-		for (const file of this.app.vault.getMarkdownFiles()) {
-			const cache = this.app.metadataCache.getFileCache(file);
-			if (!cache) {
-				continue;
-			}
-
-			const frontmatter = cache.frontmatter;
-			if (!frontmatter) {
-				continue;
-			}
-
-			const baseflow = frontmatter["baseflow"] as string[];
-			if (!baseflow) {
-				continue;
-			}
-
-			for (const link of baseflow) {
-				const oldestEntry = oldest.get(link);
-				if (oldestEntry) {
-					const enteredAt = frontmatter[
-						oldestEntry.handle.getEnteredPropertyName()
-					] as string;
-					const enteredAtNumber = Date.parse(enteredAt);
-					if (enteredAtNumber < oldestEntry.enteredAt) {
-						oldest.set(link, {
-							handle: oldestEntry.handle,
-							file,
-							enteredAt: enteredAtNumber,
-						});
-					}
-				}
-			}
-		}
-
-		for (const [link, oldestEntry] of oldest) {
-			if (oldestEntry.file) {
-				oldestEntry.handle.setOldestFile(
-					oldestEntry.file,
-					oldestEntry.enteredAt
-				);
-			}
+		for (const node of nodesToDelete) {
+			this.nodes.delete(node.getContent());
 		}
 	}
 
 	log() {
-		for (const handle of this.getAllHandles()) {
-			handle.log();
+		for (const node of this.getAllNodes()) {
+			node.log();
 		}
 	}
 

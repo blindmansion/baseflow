@@ -1,21 +1,22 @@
-import { App } from "obsidian";
+import { App, TFile } from "obsidian";
 import { Baseflow, BaseHandleIdentifierType } from "./baseflow";
-import { BaseHandle } from "./baseHandle";
+import { BaseNode } from "./baseNode";
+import { TagNode } from "./tagNode";
+import { FolderNode } from "./folderNode";
 
 export function processFrontmatterFn(
 	app: App,
 	frontmatter: Record<string, unknown>,
 	baseflow: Baseflow,
-	filePath: string,
-	setBasesToUpdateFn: (bases: BaseHandle[]) => void
-): void {
+	file: TFile
+): string | null {
 	// Return if none of the keys end with ".baseflow"
 	const hasBaseflowKey = Object.keys(frontmatter).some((key) =>
 		key.endsWith(".baseflow")
 	);
 
 	if (!hasBaseflowKey) {
-		return;
+		return null;
 	}
 
 	// Find a key that ends with ".baseflow" and whose value is "true"
@@ -24,24 +25,23 @@ export function processFrontmatterFn(
 	);
 
 	if (!baseflowKey) {
-		return;
+		return null;
 	}
 
 	// Delete the key from the frontmatter
 	delete frontmatter[baseflowKey];
 
-	// Get handle
-	const baseHandle = baseflow.getHandleFromIdentifier(
+	const node = baseflow.getNodeFromIdentifier(
 		baseflowKey,
 		BaseHandleIdentifierType.TO_PROPERTY,
-		filePath
+		file.path
 	);
 
-	if (!baseHandle) {
-		return;
+	if (!node) {
+		return null;
 	}
 
-	const parents = baseHandle.getParents();
+	const parents = node.getParents() as BaseNode[];
 	const parentLinks = parents.map((p) => p.getLink());
 
 	let currentBaseflowArray = frontmatter["baseflow"] as string[];
@@ -57,8 +57,22 @@ export function processFrontmatterFn(
 		currentBaseflowSet.delete(link);
 	}
 
-	// Add the link for the baseHandle to the currentBaseflowSet
-	currentBaseflowSet.add(baseHandle.getLink());
+	if (node instanceof BaseNode) {
+		// Add the link for the baseHandle to the currentBaseflowSet
+		currentBaseflowSet.add(node.getLink());
+	} else if (node instanceof TagNode) {
+		// Add the tag to the properties
+		if (!frontmatter.tags) {
+			frontmatter.tags = [];
+		}
+		const tags = new Set(frontmatter.tags as string[]);
+		tags.add(node.getBasename());
+		frontmatter.tags = Array.from(tags);
+	} else if (node instanceof FolderNode) {
+		const folderNode = node as FolderNode;
+		// Move the file to the folder
+		return folderNode.getContent();
+	}
 
 	frontmatter["baseflow"] = Array.from(currentBaseflowSet);
 
@@ -71,8 +85,10 @@ export function processFrontmatterFn(
 		delete frontmatter[property];
 	});
 
-	// Add the entered property for the baseHandle to the frontmatter
-	frontmatter[baseHandle.getEnteredPropertyName()] = new Date().toISOString();
+	if (node instanceof BaseNode) {
+		// Add the entered property for the baseHandle to the frontmatter
+		frontmatter[node.getEnteredPropertyName()] = new Date().toISOString();
+	}
 
-	setBasesToUpdateFn([baseHandle, ...parents]);
+	return null;
 }
