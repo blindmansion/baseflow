@@ -4,6 +4,7 @@ import { BaseflowNode } from "./baseflowNode";
 import { BaseNode } from "./baseNode";
 import { TagNode } from "./tagNode";
 import { FolderNode } from "./folderNode";
+import { ViewportNode } from "./viewportNode";
 
 export enum BaseHandleIdentifierType {
 	PATH = "path",
@@ -49,10 +50,9 @@ export class Baseflow {
 				return null;
 			}
 			node = new FolderNode(folder as TFolder);
-		} else if (content === "" || content.endsWith(".md")) {
-			return null;
 		} else {
-			return null;
+			// Viewport node
+			node = new ViewportNode(content);
 		}
 
 		this.nodes.set(content, node);
@@ -96,6 +96,10 @@ export class Baseflow {
 						`/${identifier
 							.replace("folder-", "")
 							.replace(".baseflow", "")}`
+					);
+				} else if (identifier.startsWith("view-")) {
+					return this.getNodeFromContent(
+						identifier.replace("view-", "").replace(".baseflow", "")
 					);
 				}
 				return this.getNodeFromContent(
@@ -225,7 +229,9 @@ export class Baseflow {
 		toProperty: string,
 		sourcepath: string
 	): string {
-		const basename = toProperty.replace("to-", "").replace(".baseflow", "");
+		const basename = toProperty
+			.replace("base-", "")
+			.replace(".baseflow", "");
 		return this.getPathFromBasename(basename, sourcepath);
 	}
 }

@@ -8,6 +8,9 @@ export type Sort = {
 	direction: "ASC" | "DESC";
 };
 
+const TEMPLATE_FILE_FILTER = 'file.fullname == "Baseflow Template.md"';
+const NON_MARKDOWN_FILTER = 'file.ext != "md"';
+
 export const BaseYaml = {
 	clearFilters: (yaml: any) => {
 		if (!yaml.filters) {
@@ -19,19 +22,32 @@ export const BaseYaml = {
 		}
 
 		yaml.filters.and = yaml.filters.and.filter((filter: any) => {
-			if (
-				typeof filter === "object" &&
-				filter.not &&
-				filter.not.find((notFilter: any) =>
-					notFilter.startsWith("contains(property.baseflow,")
-				)
-			) {
-				return false;
-			} else if (
-				typeof filter === "string" &&
-				filter.startsWith("contains(property.baseflow,")
-			) {
-				return false;
+			if (typeof filter === "object" && filter.not) {
+				const matchesBlockedInner = filter.not.find(
+					(notFilter: any) => {
+						if (typeof notFilter !== "string") {
+							return false;
+						}
+						const trimmed = notFilter.trim();
+						return (
+							trimmed.startsWith("baseflow.contains(link(") ||
+							trimmed === TEMPLATE_FILE_FILTER ||
+							trimmed === NON_MARKDOWN_FILTER
+						);
+					}
+				);
+				if (matchesBlockedInner) {
+					return false;
+				}
+			} else if (typeof filter === "string") {
+				const trimmed = filter.trim();
+				if (
+					trimmed.startsWith("baseflow.contains(link(") ||
+					trimmed === TEMPLATE_FILE_FILTER ||
+					trimmed === NON_MARKDOWN_FILTER
+				) {
+					return false;
+				}
 			}
 
 			return true;
@@ -48,15 +64,35 @@ export const BaseYaml = {
 
 		let andFilters = yaml.filters.and as Array<any>;
 
-		andFilters = andFilters.filter((filterString: any) => {
-			if (typeof filterString !== "string") {
-				return true;
+		andFilters = andFilters.filter((entry: any) => {
+			if (typeof entry === "object" && entry.not) {
+				// Remove any NOT group that targets baseflow link filters or the template filter
+				return !entry.not.some((nf: any) => {
+					if (typeof nf !== "string") {
+						return false;
+					}
+					const trimmed = nf.trim();
+					return (
+						trimmed.startsWith("baseflow.contains(link(") ||
+						trimmed === TEMPLATE_FILE_FILTER ||
+						trimmed === NON_MARKDOWN_FILTER
+					);
+				});
 			}
-
-			return !filterString.startsWith("contains(property.baseflow,");
+			if (typeof entry === "string") {
+				const trimmed = entry.trim();
+				return !(
+					trimmed.startsWith("baseflow.contains(link(") ||
+					trimmed === TEMPLATE_FILE_FILTER ||
+					trimmed === NON_MARKDOWN_FILTER
+				);
+			}
+			return true;
 		}) as Array<any>;
 
 		andFilters.push(filter);
+		// Also exclude the template file and non-markdown files
+		andFilters.push({ not: [TEMPLATE_FILE_FILTER, NON_MARKDOWN_FILTER] });
 
 		yaml.filters.and = andFilters;
 	},
@@ -75,18 +111,24 @@ export const BaseYaml = {
 		// For each not filter
 		for (const notFilter of notFilters) {
 			// For each element of the not filter
-			for (const filter of notFilter.not) {
-				if (filter.includes("contains(property.baseflow,")) {
+			for (const inner of notFilter.not) {
+				if (
+					typeof inner === "string" &&
+					(inner.includes("baseflow.contains(link(") ||
+						inner.trim() === TEMPLATE_FILE_FILTER ||
+						inner.trim() === NON_MARKDOWN_FILTER)
+				) {
 					yaml.filters.and = yaml.filters.and.filter(
 						(filter: any) => filter !== notFilter
 					);
+					break;
 				}
 			}
 		}
 
 		// Create a new not filter
 		const newNotFilter = {
-			not: filters,
+			not: [...filters, TEMPLATE_FILE_FILTER, NON_MARKDOWN_FILTER],
 		};
 
 		// Add the new not filter to the and array
@@ -135,7 +177,7 @@ export const BaseYaml = {
 
 		// Add new entries
 		for (const column of columns) {
-			yaml.display[`property.${column.property}`] = column.display;
+			yaml.display[`${column.property}`] = column.display;
 		}
 	},
 	setSort: (yaml: any, sort: Sort) => {

@@ -109,7 +109,7 @@ export abstract class BaseflowNode {
 
 	abstract log(): void;
 	abstract getToPropertyName(): string;
-	abstract getFilterString(): string;
+	abstract getFilterString(): string | null;
 	abstract getToColumn(): Column;
 	abstract getBasename(): string;
 	abstract update(app: App): Promise<void>;

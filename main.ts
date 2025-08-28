@@ -219,10 +219,13 @@ export default class BaseflowPlugin extends Plugin {
 	}
 
 	async handleNoteUpdate(file: TFile) {
-		let moveToFolder: string | null = null;
+		let asyncAction: {
+			type: "move" | "view";
+			data: string;
+		} | null = null;
 
 		await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
-			moveToFolder = processFrontmatterFn(
+			asyncAction = processFrontmatterFn(
 				this.app,
 				frontmatter,
 				this.baseflow,
@@ -230,12 +233,31 @@ export default class BaseflowPlugin extends Plugin {
 			);
 		});
 
-		if (moveToFolder !== null) {
-			await this.app.fileManager.renameFile(
-				file,
-				`${moveToFolder}/${file.name}`
-			);
+		if (asyncAction !== null) {
+			const action = asyncAction as {
+				type: "move" | "view";
+				data: string;
+			};
+			if (action.type === "move") {
+				await this.app.fileManager.renameFile(
+					file,
+					`${action.data}/${file.name}`
+				);
+			} else if (action.type === "view") {
+				await this.updateViewport(action.data, file);
+			}
 		}
+	}
+
+	async updateViewport(data: string, file: TFile) {
+		console.log("Updating viewport", data, file);
+		const [canvasPath, nodeId] = data.split("#");
+		const canvas = this.app.vault.getFileByPath(canvasPath);
+		if (!canvas) {
+			console.log("Canvas not found", canvasPath);
+			return;
+		}
+		// const;
 	}
 
 	onunload() {}

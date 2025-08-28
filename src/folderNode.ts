@@ -22,7 +22,7 @@ export class FolderNode extends BaseflowNode {
 	getToColumn(): Column {
 		return {
 			property: this.getToPropertyName(),
-			display: `Move to: ${this.folder.path.split("/").pop()}`,
+			display: `Folder: ${this.folder.path.split("/").pop()}`,
 		};
 	}
 	getBasename(): string {

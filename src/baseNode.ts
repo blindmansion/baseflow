@@ -29,7 +29,9 @@ export class BaseNode extends BaseflowNode {
 		} else {
 			BaseYaml.setSourceNodeFilters(
 				yaml,
-				this.getDescendants().map((child) => child.getFilterString())
+				this.getDescendants()
+					.map((child) => child.getFilterString())
+					.filter((filter) => filter !== null) as string[]
 			);
 		}
 
@@ -47,7 +49,7 @@ export class BaseNode extends BaseflowNode {
 
 		if (this.parents.size > 0) {
 			BaseYaml.setSort(yaml, {
-				column: `property.${this.getEnteredPropertyName()}`,
+				column: `${this.getEnteredPropertyName()}`,
 				direction: "ASC",
 			});
 		}
@@ -56,7 +58,7 @@ export class BaseNode extends BaseflowNode {
 	}
 
 	getToPropertyName(): string {
-		return `to-${this.file.basename}.baseflow`;
+		return `base-${this.file.basename}.baseflow`;
 	}
 
 	getToColumn(): Column {
@@ -92,7 +94,7 @@ export class BaseNode extends BaseflowNode {
 	}
 
 	getFilterString(): string {
-		return `contains(property.baseflow, "[[${this.file.name}]]")`;
+		return `baseflow.contains(link("${this.file.name}"))`;
 	}
 
 	log() {

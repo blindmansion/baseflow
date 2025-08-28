@@ -31,17 +31,32 @@ export async function handleCanvasUpdate(
 						content: node.file,
 						isBase: true,
 					});
-				} else {
+				}
+				// Viewport node, use id as content
+				else if (node.file?.endsWith(".md")) {
 					baseCanvasNodes.set(node.id, {
-						content: node.file,
+						content: `${file.path}#${node.id}`,
 						isBase: false,
 					});
 				}
 			} else if (node.type === "text") {
-				baseCanvasNodes.set(node.id, {
-					content: node.text,
-					isBase: false,
-				});
+				// For tag or folder nodes, which shouldn't contain newlines
+				if (
+					(node.text.startsWith("#") || node.text.startsWith("/")) &&
+					!node.text.includes("\n")
+				) {
+					baseCanvasNodes.set(node.id, {
+						content: node.text,
+						isBase: false,
+					});
+				}
+				// Viewport node, so we use the id as the content
+				else if (node.text === "") {
+					baseCanvasNodes.set(node.id, {
+						content: `${file.path}#${node.id}`,
+						isBase: false,
+					});
+				}
 			}
 		}
 	}

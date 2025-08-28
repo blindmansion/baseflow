@@ -18,12 +18,12 @@ export class TagNode extends BaseflowNode {
 		return `tag-${this.tag}.baseflow`;
 	}
 	getFilterString(): string {
-		return `contains(property.tags, "${this.tag}")`;
+		return `file.tags.contains("${this.tag}")`;
 	}
 	getToColumn(): Column {
 		return {
 			property: this.getToPropertyName(),
-			display: `Add tag: ${this.tag}`,
+			display: `Tag: ${this.tag}`,
 		};
 	}
 	getBasename(): string {

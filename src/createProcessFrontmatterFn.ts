@@ -3,13 +3,17 @@ import { Baseflow, BaseHandleIdentifierType } from "./baseflow";
 import { BaseNode } from "./baseNode";
 import { TagNode } from "./tagNode";
 import { FolderNode } from "./folderNode";
+import { ViewportNode } from "./viewportNode";
 
 export function processFrontmatterFn(
 	app: App,
 	frontmatter: Record<string, unknown>,
 	baseflow: Baseflow,
 	file: TFile
-): string | null {
+): {
+	type: "move" | "view";
+	data: string;
+} | null {
 	// Return if none of the keys end with ".baseflow"
 	const hasBaseflowKey = Object.keys(frontmatter).some((key) =>
 		key.endsWith(".baseflow")
@@ -39,6 +43,14 @@ export function processFrontmatterFn(
 
 	if (!node) {
 		return null;
+	}
+
+	if (node instanceof ViewportNode) {
+		console.log("view!");
+		return {
+			type: "view",
+			data: node.getContent(),
+		};
 	}
 
 	const parents = node.getParents() as BaseNode[];
@@ -71,7 +83,10 @@ export function processFrontmatterFn(
 	} else if (node instanceof FolderNode) {
 		const folderNode = node as FolderNode;
 		// Move the file to the folder
-		return folderNode.getContent();
+		return {
+			type: "move",
+			data: folderNode.getContent(),
+		};
 	}
 
 	frontmatter["baseflow"] = Array.from(currentBaseflowSet);
