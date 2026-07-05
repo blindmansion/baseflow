@@ -127,7 +127,6 @@ export default class BaseflowPlugin extends Plugin {
 					if (!(file instanceof TFile)) continue;
 					if (file.extension !== "md") continue;
 					const cache = this.app.metadataCache.getFileCache(file);
-					if (!cache) console.log("no cache");
 					if (cache?.frontmatter) {
 						for (const key in cache.frontmatter) {
 							if (
@@ -193,7 +192,6 @@ export default class BaseflowPlugin extends Plugin {
 	}
 
 	async updateTemplateFile() {
-		console.log("Updating template file");
 		let file = this.app.vault.getFileByPath(this.templateFilePath);
 
 		if (!file) {
@@ -251,7 +249,7 @@ export default class BaseflowPlugin extends Plugin {
 
 	async updateViewport(data: string, file: TFile) {
 		console.log("Updating viewport", data, file);
-		const [canvasPath, nodeId] = data.split("#");
+		const [canvasPath] = data.split("#");
 		const canvas = this.app.vault.getFileByPath(canvasPath);
 		if (!canvas) {
 			console.log("Canvas not found", canvasPath);

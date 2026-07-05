@@ -34,6 +34,6 @@ export class TagNode extends BaseflowNode {
 		return Promise.resolve();
 	}
 	getContent(): string {
-		throw new Error("Method not implemented.");
+		return `#${this.tag}`;
 	}
 }

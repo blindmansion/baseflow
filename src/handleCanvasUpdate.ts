@@ -2,6 +2,37 @@ import { App, TFile } from "obsidian";
 import { diff } from "json-diff-ts";
 import { BaseflowJson } from "./models";
 
+interface CanvasNode {
+	id: string;
+	type: string;
+	file?: string;
+	text?: string;
+}
+
+interface CanvasEdge {
+	fromNode: string;
+	toNode: string;
+}
+
+interface CanvasJson {
+	nodes?: CanvasNode[];
+	edges?: CanvasEdge[];
+}
+
+function getTagFromText(text: string): string | null {
+	if (!text.startsWith("#")) {
+		return null;
+	}
+
+	const withoutHash = text.slice(1);
+	const match = withoutHash.match(/^[A-Za-z0-9/_-]+/);
+	if (!match) {
+		return null;
+	}
+
+	return `#${match[0]}`;
+}
+
 export async function handleCanvasUpdate(
 	app: App,
 	file: TFile,
@@ -10,7 +41,7 @@ export async function handleCanvasUpdate(
 	const content = await app.vault.cachedRead(file);
 
 	// Parse canvas content
-	let json: any = {};
+	let json: CanvasJson = {};
 	if (content !== "") {
 		json = JSON.parse(content);
 	}
@@ -40,18 +71,21 @@ export async function handleCanvasUpdate(
 					});
 				}
 			} else if (node.type === "text") {
+				const nodeText = node.text ?? "";
 				// For tag or folder nodes, which shouldn't contain newlines
-				if (
-					(node.text.startsWith("#") || node.text.startsWith("/")) &&
-					!node.text.includes("\n")
-				) {
+				if (nodeText.startsWith("#") || nodeText.startsWith("/")) {
+					const text = getTagFromText(nodeText);
+					if (!text) {
+						continue;
+					}
+
 					baseCanvasNodes.set(node.id, {
-						content: node.text,
+						content: text,
 						isBase: false,
 					});
 				}
 				// Viewport node, so we use the id as the content
-				else if (node.text === "") {
+				else if (nodeText === "") {
 					baseCanvasNodes.set(node.id, {
 						content: `${file.path}#${node.id}`,
 						isBase: false,
